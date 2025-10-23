@@ -13,7 +13,7 @@ import { StorageDriver } from '../storage/driver/interface';
 import { isDataSource } from '../utils';
 import { storage } from '../storage';
 
-export type DataSourceName = string | 'default';
+export type DataSourceName = string;
 
 /**
  * Options to adjust and manage this library
@@ -69,7 +69,7 @@ const dataSources = new Map<DataSourceName, DataSource>();
 const data: TypeormTransactionalData = {
   options: {
     maxHookHandlers: 10,
-    storageDriver: StorageDriverEnum.CLS_HOOKED,
+    storageDriver: StorageDriverEnum.AUTO,
   },
 };
 
@@ -197,8 +197,7 @@ export const initializeTransactionalContext = (options?: Partial<TypeormTransact
 
   patchManager(Repository.prototype);
 
-  const { storageDriver } = getTransactionalOptions();
-  return storage.create(storageDriver);
+  return storage.create();
 };
 
 export const addTransactionalDataSource = (input: AddTransactionalDataSourceInput | DataSource) => {

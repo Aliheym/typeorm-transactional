@@ -34,7 +34,7 @@ const dataSource: DataSource = new DataSource({
 const storageDriver =
   process.env.TEST_STORAGE_DRIVER && process.env.TEST_STORAGE_DRIVER in StorageDriver
     ? StorageDriver[process.env.TEST_STORAGE_DRIVER as keyof typeof StorageDriver]
-    : StorageDriver.CLS_HOOKED;
+    : StorageDriver.AUTO;
 
 initializeTransactionalContext({ storageDriver });
 
@@ -456,7 +456,7 @@ describe('Transactional', () => {
 
       await expect(
         runInTransaction(() => userRepository.find(), { propagation: Propagation.MANDATORY }),
-      ).rejects.toThrowError(TransactionalError);
+      ).rejects.toThrow(TransactionalError);
     });
 
     it('should support "REQUIRES_NEW" propagation', async () => {
@@ -523,7 +523,7 @@ describe('Transactional', () => {
       await runInTransaction(async () => {
         expect(() =>
           runInTransaction(() => userRepository.find(), { propagation: Propagation.NEVER }),
-        ).rejects.toThrowError(TransactionalError);
+        ).rejects.toThrow(TransactionalError);
       });
     });
   });

@@ -20,7 +20,7 @@ describe('Integration with Nest.js', () => {
     const storageDriver =
       process.env.TEST_STORAGE_DRIVER && process.env.TEST_STORAGE_DRIVER in StorageDriver
         ? StorageDriver[process.env.TEST_STORAGE_DRIVER as keyof typeof StorageDriver]
-        : StorageDriver.CLS_HOOKED;
+        : StorageDriver.AUTO;
 
     initializeTransactionalContext({ storageDriver });
 
@@ -81,8 +81,8 @@ describe('Integration with Nest.js', () => {
     const readPost = await readerService.findUserByName(name);
     expect(readPost?.name).toBe(name);
 
-    expect(onTransactionCompleteSpy).toBeCalledTimes(1);
-    expect(onTransactionCompleteSpy).toBeCalledWith(true);
+    expect(onTransactionCompleteSpy).toHaveBeenCalledTimes(1);
+    expect(onTransactionCompleteSpy).toHaveBeenCalledWith(true);
   });
 
   it('should fail to create a user using service if error was thrown', async () => {
@@ -91,12 +91,12 @@ describe('Integration with Nest.js', () => {
 
     expect(() =>
       writerService.createUserAndThrow(name, onTransactionCompleteSpy),
-    ).rejects.toThrowError();
+    ).rejects.toThrow();
 
     const readPost = await readerService.findUserByName(name);
     expect(readPost).toBeNull();
 
-    expect(onTransactionCompleteSpy).toBeCalledTimes(1);
-    expect(onTransactionCompleteSpy).toBeCalledWith(false);
+    expect(onTransactionCompleteSpy).toHaveBeenCalledTimes(1);
+    expect(onTransactionCompleteSpy).toHaveBeenCalledWith(false);
   });
 });

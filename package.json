@@ -1,7 +1,7 @@
 {
   "name": "typeorm-transactional",
   "version": "0.5.0",
-  "description": "A Transactional Method Decorator for typeorm that uses cls-hooked to handle and propagate transactions between different repositories and service methods. Inpired by Spring Trasnactional Annotation and Sequelize CLS",
+  "description": "A Transactional Method Decorator for typeorm that uses AsyncLocalStorage to handle and propagate transactions between different repositories and service methods. Inspired by Spring Transactional Annotation and Sequelize CLS",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "repository": {
@@ -18,7 +18,7 @@
     "typescript-orm",
     "typeorm",
     "orm",
-    "cls-hooked",
+    "async-local-storage",
     "transaction",
     "isolation",
     "decorator"
@@ -28,46 +28,42 @@
     "clean": "rm -rf ./dist",
     "check:format": "prettier --check \"src/**/*.ts\"",
     "check:lint": "eslint --cache \"src/**/*.ts\"",
-    "check": "npm run check:lint && npm run check:format",
+    "check": "yarn check:lint && yarn check:format",
     "fix:format": "prettier --write \"src/**/*.ts\"",
-    "fix:lint": "npm run check:lint --fix",
-    "fix": "npm run fix:lint && npm run fix:format",
-    "build": "npm run clean && tsc -p tsconfig.json",
-    "setup-test-db": "npm run teardown-test-db; docker compose -f tests/docker-compose.yaml up -d --wait",
+    "fix:lint": "eslint --cache --fix \"src/**/*.ts\"",
+    "fix": "yarn fix:lint && yarn fix:format",
+    "build": "yarn clean && tsc -p tsconfig.json",
+    "setup-test-db": "yarn teardown-test-db; docker compose -f tests/docker-compose.yaml up -d --wait",
     "teardown-test-db": "docker compose -f tests/docker-compose.yaml down --remove-orphans -v",
-    "test": "npm run setup-test-db && jest"
+    "test": "yarn setup-test-db && jest"
   },
-  "dependencies": {
-    "@types/cls-hooked": "^4.3.3",
-    "cls-hooked": "^4.2.2",
-    "semver": "^7.5.1"
-  },
+  "dependencies": {},
   "devDependencies": {
-    "@nestjs/common": "^9.0.7",
-    "@nestjs/core": "^9.0.7",
-    "@nestjs/testing": "^9.0.7",
-    "@nestjs/typeorm": "^9.0.0",
-    "@types/jest": "^28.1.6",
-    "@types/semver": "^7.5.0",
-    "@typescript-eslint/eslint-plugin": "^5.31.0",
-    "@typescript-eslint/parser": "^5.31.0",
-    "eslint": "^8.20.0",
-    "eslint-config-prettier": "^8.5.0",
-    "eslint-plugin-prettier": "^4.2.1",
-    "jest": "^28.1.3",
-    "pg": "^8.7.3",
-    "prettier": "^2.7.1",
-    "reflect-metadata": "^0.1.13",
-    "rxjs": "^7.5.6",
-    "ts-jest": "^28.0.7",
-    "typeorm": "^0.3.10",
-    "typescript": "^4.7.4"
+    "@nestjs/common": "^11.1.7",
+    "@nestjs/core": "^11.1.7",
+    "@nestjs/testing": "^11.1.7",
+    "@nestjs/typeorm": "^11.0.0",
+    "@types/jest": "^30.0.0",
+    "@typescript-eslint/eslint-plugin": "^8.46.2",
+    "@typescript-eslint/parser": "^8.46.2",
+    "eslint": "^9.38.0",
+    "eslint-config-prettier": "^10.1.8",
+    "eslint-plugin-prettier": "^5.5.4",
+    "jest": "^30.2.0",
+    "pg": "^8.16.3",
+    "prettier": "^3.6.2",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.2",
+    "ts-jest": "^29.4.5",
+    "typeorm": "^0.3.27",
+    "typescript": "^5.9.3"
   },
   "peerDependencies": {
     "reflect-metadata": ">= 0.1.12",
     "typeorm": ">= 0.2.8"
   },
   "engines": {
-    "node": ">=12.0.0"
-  }
+    "node": ">=16.0.0"
+  },
+  "packageManager": "yarn@1.22.22"
 }

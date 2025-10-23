@@ -25,6 +25,7 @@ export interface WrapInTransactionOptions {
   name?: string | symbol;
 }
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 export const wrapInTransaction = <Fn extends (this: any, ...args: any[]) => ReturnType<Fn>>(
   fn: Fn,
   options?: WrapInTransactionOptions,
