@@ -77,6 +77,28 @@ export const wrapInTransaction = <Fn extends (this: any, ...args: any[]) => Retu
       }
     };
 
+    // Reusing the parent's EntityManager makes `EntityManager.transaction()` open a
+    // SAVEPOINT instead of a new transaction, so a failure rolls back only this block.
+    const runWithNestedTransaction = (parent: EntityManager) => {
+      const transactionCallback = async (entityManager: EntityManager) => {
+        setEntityManagerByDataSourceName(context, connectionName, entityManager);
+
+        try {
+          return await runOriginal();
+        } finally {
+          // Restore the parent manager for the rest of the enclosing transaction.
+          setEntityManagerByDataSourceName(context, connectionName, parent);
+        }
+      };
+
+      return runInNewHookContext(context, () => parent.transaction(transactionCallback));
+    };
+
+    // With an active transaction NESTED opens a SAVEPOINT, otherwise it falls back
+    // to a new transaction like REQUIRED.
+    const runNestedTransaction = (parent: EntityManager | null | undefined) =>
+      parent ? runWithNestedTransaction(parent) : runWithNewTransaction();
+
     return context.run(async () => {
       const currentTransaction = getEntityManagerByDataSourceName(context, connectionName);
       switch (propagation) {
@@ -90,7 +112,7 @@ export const wrapInTransaction = <Fn extends (this: any, ...args: any[]) => Retu
           return runOriginal();
 
         case Propagation.NESTED:
-          return runWithNewTransaction();
+          return runNestedTransaction(currentTransaction);
 
         case Propagation.NEVER:
           if (currentTransaction) {

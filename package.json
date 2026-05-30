@@ -49,6 +49,7 @@
     "@nestjs/typeorm": "^9.0.0",
     "@types/jest": "^28.1.6",
     "@types/semver": "^7.5.0",
+    "@types/sql.js": "^1.4.11",
     "@typescript-eslint/eslint-plugin": "^5.31.0",
     "@typescript-eslint/parser": "^5.31.0",
     "eslint": "^8.20.0",
@@ -59,6 +60,7 @@
     "prettier": "^2.7.1",
     "reflect-metadata": "^0.1.13",
     "rxjs": "^7.5.6",
+    "sql.js": "^1.14.1",
     "ts-jest": "^28.0.7",
     "typeorm": "^0.3.10",
     "typescript": "^4.7.4"
