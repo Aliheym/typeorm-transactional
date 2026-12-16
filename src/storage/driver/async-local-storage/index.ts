@@ -1,50 +1,33 @@
 import { AsyncLocalStorage } from 'async_hooks';
 
-import { StorageKey, StorageValue, StorageDriver, Storage } from '../interface';
+import { StorageKey, StorageValue, StorageDriver } from '../interface';
 
+// Each run gets its own Store that reads through to the Store it was started in,
+// matching cls-hooked's Object.create(parentContext): a child sees its parent's
+// values live, and its own writes never reach the parent or a sibling run.
 class Store {
-  // Ref: https://github.com/Jeff-Lewis/cls-hooked/blob/master/context.js#L24
-  // AsyncLocalStorage behaves differently from cls-hooked, as it expects
-  // store to be passed on each `.run` call. cls-hooked manages the storage
-  // and it's layers for the user. This class replicates cls-hooked behavior.
+  private readonly values = new Map<StorageKey, StorageValue>();
 
-  private layers: (Storage | undefined)[] = [];
-  private storage: Storage | undefined;
+  constructor(private readonly parent?: Store) {}
 
-  get active() {
-    return !!this.storage;
-  }
+  public get<T>(key: StorageKey): T | undefined {
+    if (this.values.has(key)) {
+      return this.values.get(key) as T;
+    }
 
-  public get<T>(key: StorageKey): T {
-    return this.storage?.get(key) as T;
+    // A loop, not recursion: a run started from inside another run nests under
+    // it, so a job that reschedules itself builds an unbounded chain.
+    for (let store = this.parent; store; store = store.parent) {
+      if (store.values.has(key)) {
+        return store.values.get(key) as T;
+      }
+    }
+
+    return undefined;
   }
 
   public set(key: StorageKey, value: StorageValue): void {
-    this.storage?.set(key, value);
-  }
-
-  public enter() {
-    // Ref: https://github.com/Jeff-Lewis/cls-hooked/blob/master/context.js#L184-L195
-
-    const newStorage = new Map(this.storage);
-    this.layers.push(this.storage);
-    this.storage = newStorage;
-    return newStorage;
-  }
-
-  public exit(storage: Storage) {
-    // Ref: https://github.com/Jeff-Lewis/cls-hooked/blob/master/context.js#L197-L225
-
-    if (this.storage === storage) {
-      this.storage = this.layers.pop() ?? new Map();
-      return;
-    }
-
-    const index = this.layers.lastIndexOf(storage);
-
-    if (index >= 0) {
-      this.layers.splice(index, 1);
-    }
+    this.values.set(key, value);
   }
 }
 
@@ -56,28 +39,24 @@ export class AsyncLocalStorageDriver implements StorageDriver {
   }
 
   get active() {
-    return this.store.active;
-  }
-
-  private get store() {
-    return this.context.getStore() || new Store();
+    return this.context.getStore() !== undefined;
   }
 
   public get<T>(key: StorageKey): T {
-    return this.store?.get(key);
+    return this.context.getStore()?.get<T>(key) as T;
   }
 
   public set(key: StorageKey, value: StorageValue): void {
-    this.store?.set(key, value);
+    const store = this.context.getStore();
+
+    if (!store) {
+      throw new Error('No context available. ns.run() or ns.bind() must be called first.');
+    }
+
+    store.set(key, value);
   }
 
-  public async run<T>(cb: () => Promise<T>): Promise<T> {
-    const storage = this.store.enter();
-
-    try {
-      return await this.context.run(this.store, cb);
-    } finally {
-      this.store.exit(storage);
-    }
+  public run<T>(cb: () => Promise<T>): Promise<T> {
+    return this.context.run(new Store(this.context.getStore()), cb);
   }
 }
