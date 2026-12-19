@@ -169,6 +169,22 @@ You can also use this library with custom TypeORM repositories. You can read mor
 
 **NOTE**:  You can [add](#data-sources) multiple `DataSource` if you need it
 
+**NOTE**: Nest.js can call `dataSourceFactory` more than once, for example when it retries a failed connection or when your tests create several testing modules. Registering the same name twice throws `DataSource with name "default" has already added.` Reuse the data source that is already registered instead ([#53](https://github.com/Aliheym/typeorm-transactional/issues/53)):
+
+```typescript
+import { addTransactionalDataSource, getDataSourceByName } from 'typeorm-transactional';
+
+// ...
+
+async dataSourceFactory(options) {
+  if (!options) {
+    throw new Error('Invalid options passed');
+  }
+
+  return getDataSourceByName('default') || addTransactionalDataSource(new DataSource(options));
+},
+```
+
 
 ## Using Transactional Decorator
 
@@ -296,8 +312,15 @@ This can be accomplished in Jest with:
 ```typescript
 jest.mock('typeorm-transactional', () => ({
   Transactional: () => () => ({}),
+  initializeTransactionalContext: jest.fn(),
+  addTransactionalDataSource: (dataSource: unknown) => dataSource,
+  runOnTransactionCommit: jest.fn(),
+  runOnTransactionRollback: jest.fn(),
+  runOnTransactionComplete: jest.fn(),
 }));
 ```
+Mock every function your code imports from `typeorm-transactional`. Anything left out is `undefined` in your tests, and calling it fails ([#50](https://github.com/Aliheym/typeorm-transactional/issues/50)).
+
 Repositories, services, etc. can be mocked as usual.
 
 ## Troubleshooting: changes are not rolled back
