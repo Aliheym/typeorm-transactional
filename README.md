@@ -33,8 +33,14 @@ See [Changelog](CHANGELOG.md)
 
 ## Compatibility
 
-- `0.5.x` supports TypeORM `0.3.x`. TypeORM `0.2.x` is not supported, even though the peer dependency range still allows it.
-- TypeORM `1.x` is not officially supported in `0.5.x`. Support for it is planned for `0.6`.
+| typeorm-transactional | TypeORM             | Node.js                     |
+| --------------------- | ------------------- | --------------------------- |
+| `0.6.x`               | `0.3.10+` and `1.x` | `18+`                       |
+| `0.5.x`               | `0.3.x`             | `12+` (tested on `18`–`24`) |
+
+TypeORM `1.x` has its own Node.js requirement (`^20.19 || ^22.13 || >=24.11`).
+
+From `0.6`, the peer dependency range matches what is tested: npm refuses to install it next to TypeORM `0.2.x` or `0.3.0`–`0.3.9`. Upgrade TypeORM first, or stay on `0.5.x`.
 
 ## Installation
 

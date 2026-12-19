@@ -35,14 +35,19 @@ jobs:
       - name: Build
         run: npm run build
 
+      - name: Pack
+        run: npm pack --pack-destination "$RUNNER_TEMP"
+
       - name: ESM import smoke test
         run: |
-          npm pack --pack-destination "$RUNNER_TEMP"
           mkdir "$RUNNER_TEMP/esm-app"
           cd "$RUNNER_TEMP/esm-app"
           npm init -y
           npm install --prefer-offline --no-audit --no-fund "$RUNNER_TEMP"/typeorm-transactional-*.tgz typeorm@^0.3 reflect-metadata
           node "$GITHUB_WORKSPACE/scripts/esm-import-smoke-test.mjs"
+
+      - name: Check the TypeORM peer dependency range
+        run: scripts/check-typeorm-peer-range.sh "$RUNNER_TEMP"/typeorm-transactional-*.tgz
 
   tests:
     name: Node ${{ matrix.node }} / TypeORM ${{ matrix.typeorm }} / ${{ matrix.storageDriver }}
@@ -51,8 +56,12 @@ jobs:
       fail-fast: false
       matrix:
         node: ['18.x', '20.x', '22.x', '24.x']
-        typeorm: ['0.3.10', '^0.3']
+        typeorm: ['0.3.10', '^0.3', '^1']
         storageDriver: ['ASYNC_LOCAL_STORAGE', 'CLS_HOOKED']
+        exclude:
+          # TypeORM 1.x requires Node ^20.19 || ^22.13 || >=24.11.
+          - node: '18.x'
+            typeorm: '^1'
 
     services:
       postgres-simple:
@@ -97,68 +106,7 @@ jobs:
         run: npm install --no-save "typeorm@${{ matrix.typeorm }}"
 
       - name: Show versions
-        run: node --version && npm ls typeorm
-
-      - name: Test
-        run: npx jest
-        env:
-          TEST_STORAGE_DRIVER: ${{ matrix.storageDriver }}
-
-  # 0.5.x does not officially support TypeORM 1.x. This job only tells us
-  # whether a change breaks people who already run it on 1.x.
-  tests-typeorm-v1:
-    name: Node 24.x / TypeORM 1.x / ${{ matrix.storageDriver }} (allowed to fail)
-    runs-on: ubuntu-latest
-    continue-on-error: true
-    strategy:
-      fail-fast: false
-      matrix:
-        storageDriver: ['ASYNC_LOCAL_STORAGE', 'CLS_HOOKED']
-
-    services:
-      postgres-simple:
-        image: postgres:alpine
-        ports:
-          - 5435:5432
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: test
-        options: >-
-          --health-cmd "pg_isready -U postgres -d test"
-          --health-interval 2s
-          --health-timeout 5s
-          --health-retries 15
-      postgres-nest:
-        image: postgres:alpine
-        ports:
-          - 5436:5432
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: test
-        options: >-
-          --health-cmd "pg_isready -U postgres -d test"
-          --health-interval 2s
-          --health-timeout 5s
-          --health-retries 15
-
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: actions/setup-node@v7
-        with:
-          node-version: '24.x'
-          cache: npm
-
-      - name: Install
-        run: npm ci
-
-      - name: Install TypeORM 1.x
-        run: npm install --no-save "typeorm@^1"
-
-      - name: Show versions
-        run: node --version && npm ls typeorm || true
+        run: node --version && (npm ls typeorm || true)
 
       - name: Test
         run: npx jest
