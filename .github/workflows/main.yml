@@ -161,39 +161,40 @@ jobs:
         env:
           TEST_STORAGE_DRIVER: ${{ matrix.storageDriver }}
 
-  # Publishes through npm trusted publishing (OIDC), no npm token involved.
-  # The trusted publisher on npmjs.com only allows `npm stage publish`, so a
-  # tag push stages the version, and it goes live only after a maintainer
-  # approves it with 2FA (`npm stage approve <stage-id>` or the "Staged
-  # Packages" tab on npmjs.com).
+  # The npm trusted publisher only allows `npm stage publish`: a release goes
+  # live only after a maintainer approves the staged version with 2FA.
   publish:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     needs: [check, tests]
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      id-token: write # OIDC token for npm trusted publishing and provenance
+      id-token: write
     steps:
       - uses: actions/checkout@v7
 
-      # Node 24 ships npm 11.15+, which staged publishing needs.
       - uses: actions/setup-node@v7
         with:
           node-version: '24.x'
+          check-latest: true
           registry-url: 'https://registry.npmjs.org'
 
-      - name: Check npm version
+      - name: Check npm supports stage publish (>= 11.15.0)
         run: |
           npm --version
-          node -e "const [a,b]=process.argv[1].split('.').map(Number); if (a<11||(a===11&&b<15)) { console.error('npm >= 11.15.0 is required for npm stage publish'); process.exit(1) }" "$(npm --version)"
+          node -e "const [major, minor] = process.argv[1].split('.').map(Number); process.exit(major > 11 || (major === 11 && minor >= 15) ? 0 : 1)" "$(npm --version)"
 
-      - name: Check tag matches package.json
+      - name: Read package version
+        id: package
+        run: echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
+
+      - name: Check tag matches package.json version
+        if: github.ref_name != format('v{0}', steps.package.outputs.version)
+        env:
+          PACKAGE_VERSION: ${{ steps.package.outputs.version }}
         run: |
-          version="$(node -p "require('./package.json').version")"
-          if [ "${GITHUB_REF_NAME}" != "v${version}" ]; then
-            echo "Tag ${GITHUB_REF_NAME} does not match package.json version ${version}"
-            exit 1
-          fi
+          echo "Tag $GITHUB_REF_NAME does not match package.json version $PACKAGE_VERSION"
+          exit 1
 
       - name: Install
         run: npm ci
@@ -201,15 +202,7 @@ jobs:
       - name: Build
         run: npm run build
 
-      # The dist-tag is fixed when a version is staged and can't be changed
-      # afterwards, and this trusted publisher can't run `npm dist-tag`.
-      # Pre-releases (1.0.0-beta.1) go to `next`, everything else to `latest`.
-      - name: Stage publish
-        run: |
-          version="$(node -p "require('./package.json').version")"
-          case "$version" in
-            *-*) tag=next ;;
-            *) tag=latest ;;
-          esac
-          echo "Staging typeorm-transactional@${version} with dist-tag ${tag}"
-          npm stage publish --provenance --tag "$tag"
+      - name: Stage publish (pre-releases to next, others to latest)
+        env:
+          DIST_TAG: ${{ contains(steps.package.outputs.version, '-') && 'next' || 'latest' }}
+        run: npm stage publish --provenance --tag "$DIST_TAG"
