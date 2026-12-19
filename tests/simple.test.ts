@@ -630,4 +630,12 @@ describe('Transactional', () => {
       );
     });
   });
+
+  describe('Missing data source', () => {
+    it('names addTransactionalDataSource in the error', () => {
+      expect(() =>
+        runInTransaction(async () => undefined, { connectionName: 'not-registered' }),
+      ).toThrowError('please call addTransactionalDataSource() before application start.');
+    });
+  });
 });
