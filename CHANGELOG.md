@@ -32,3 +32,9 @@
 - Chore: publish to npm through trusted publishing with provenance, triggered by a GitHub release ([#66](https://github.com/Aliheym/typeorm-transactional/pull/66), [#67](https://github.com/Aliheym/typeorm-transactional/pull/67)).
 - Chore: fix a flaky transaction-count test and run the overlapping-transaction tests alongside the other database tests ([#69](https://github.com/Aliheym/typeorm-transactional/pull/69), [#70](https://github.com/Aliheym/typeorm-transactional/pull/70)).
 - Chore: update the README: compatibility, common reasons a transaction doesn't roll back, and how `NESTED` currently behaves ([#71](https://github.com/Aliheym/typeorm-transactional/pull/71)).
+
+# 0.5.2
+
+- Fix: publish only the compiled library to npm. Entity globs that reach into `node_modules` no longer load the package's TypeScript tests and fail with "Cannot use import statement outside a module" ([#25](https://github.com/Aliheym/typeorm-transactional/issues/25), [#32](https://github.com/Aliheym/typeorm-transactional/issues/32), [#74](https://github.com/Aliheym/typeorm-transactional/pull/74)).
+- Chore: README: a fuller Jest mock ([#50](https://github.com/Aliheym/typeorm-transactional/issues/50)) and how to reuse the registered data source when Nest calls `dataSourceFactory` more than once ([#53](https://github.com/Aliheym/typeorm-transactional/issues/53)) ([#76](https://github.com/Aliheym/typeorm-transactional/pull/76)).
+- Chore: publish releases of older lines under a `release-X.Y` npm dist-tag instead of `latest` ([#75](https://github.com/Aliheym/typeorm-transactional/pull/75)).
