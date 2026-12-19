@@ -1,8 +1,7 @@
 import { describe, expect } from 'vitest';
-
-import { useLedger } from './support/ledger';
 import { change, same, scenario } from './support/intent';
 import { createBarrier } from './support/latch';
+import { useLedger } from './support/ledger';
 import { IsolationLevel, Propagation, runInTransaction } from './support/subject';
 
 const ledger = useLedger();

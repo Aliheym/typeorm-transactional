@@ -1,0 +1,2 @@
+minimumReleaseAgeExclude:
+  - typeorm-transactional@0.6.0

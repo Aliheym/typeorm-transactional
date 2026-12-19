@@ -1,11 +1,9 @@
 {
   "extends": "../../tsconfig.json",
   "compilerOptions": {
-    "noEmit": true,
     "lib": ["ES2024"],
-    "strict": true,
-    "module": "preserve",
-    "moduleResolution": "bundler"
+    "experimentalDecorators": true,
+    "emitDecoratorMetadata": true
   },
   "include": ["**/*.ts", "**/*.mts"]
 }

@@ -1,6 +1,6 @@
 import { basename } from 'node:path';
 import { Client } from 'pg';
-import { DataSource, EntitySchema, Repository } from 'typeorm';
+import { DataSource, EntitySchema, type Repository } from 'typeorm';
 import { afterAll, beforeAll, beforeEach, expect } from 'vitest';
 
 import { addTransactionalDataSource } from './subject';

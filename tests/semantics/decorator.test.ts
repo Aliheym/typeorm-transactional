@@ -1,7 +1,6 @@
 import { describe, expect } from 'vitest';
-
-import { useLedger } from './support/ledger';
 import { same, scenario } from './support/intent';
+import { useLedger } from './support/ledger';
 import { Abort } from './support/outcomes';
 import { Propagation, Transactional } from './support/subject';
 

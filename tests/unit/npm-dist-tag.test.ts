@@ -1,5 +1,9 @@
-const { chooseNpmDistTag } = require('../scripts/npm-dist-tag');
+import { createRequire } from 'node:module';
+import { describe, expect, it } from 'vitest';
 
+const { chooseNpmDistTag } = createRequire(import.meta.url)('../../scripts/npm-dist-tag.js') as {
+  chooseNpmDistTag: (version: string, currentLatestVersion: string) => string;
+};
 describe('npm dist-tag for a release', () => {
   it.each([
     ['a pre-release', '0.6.0-rc.0', '0.5.1', 'next'],

@@ -10,7 +10,7 @@ resolve_next_to() {
   app="$(mktemp -d)"
   cd "$app"
   npm init -y >/dev/null
-  npm install --package-lock-only --no-audit --no-fund "$tarball" "typeorm@$1" reflect-metadata 2>&1
+  npm install --package-lock-only --no-audit --no-fund "$tarball" "typeorm@$1" 2>&1
 }
 
 fail() {

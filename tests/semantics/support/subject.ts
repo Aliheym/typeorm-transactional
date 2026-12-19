@@ -1,4 +1,4 @@
-import { initializeTransactionalContext, StorageDriver } from 'typeorm-transactional-0.6';
+import { initializeTransactionalContext, type StorageDriver } from 'typeorm-transactional-0.6';
 
 export * from 'typeorm-transactional-0.6';
 

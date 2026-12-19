@@ -1,7 +1,7 @@
 import { expect } from 'vitest';
 
 import type { Ledger } from './ledger';
-import { Propagation, runInTransaction, type WrapInTransactionOptions } from './subject';
+import { type Propagation, runInTransaction, type WrapInTransactionOptions } from './subject';
 
 export class Abort extends Error {}
 

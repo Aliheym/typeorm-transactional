@@ -1,8 +1,7 @@
 import { describe, expect } from 'vitest';
-
-import { useLedger } from './support/ledger';
 import { change, same, scenario } from './support/intent';
 import { createBarrier, createLatch, nextMacrotask } from './support/latch';
+import { useLedger } from './support/ledger';
 import { Abort, writeThenFailWith, writeWith } from './support/outcomes';
 import { Propagation, runInTransaction, runOnTransactionCommit } from './support/subject';
 
