@@ -36,5 +36,12 @@ const describeIntent = (intent: Intent) => {
 const appliesToSubject = (intent: Intent) =>
   subject.version === '0.6' ? intent.kind !== 'added' : intent.kind !== 'open';
 
+const isPending = (id: string) => subject.pendingCases?.has(id) ?? false;
+
+const testFor = (id: string, intent: Intent) => {
+  if (!appliesToSubject(intent)) return it.skip;
+  return isPending(id) ? it.fails : it;
+};
+
 export const scenario = (id: string, title: string, intent: Intent, body: () => Promise<void>) =>
-  it.runIf(appliesToSubject(intent))(`[${id}] ${title} | ${describeIntent(intent)}`, body);
+  testFor(id, intent)(`[${id}] ${title} | ${describeIntent(intent)}`, body);

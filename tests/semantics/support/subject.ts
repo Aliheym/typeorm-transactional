@@ -18,10 +18,16 @@ export interface TransactionOptions {
   noRollbackFor?: (abstract new (...args: never[]) => Error)[];
 }
 
+export interface SetupOptions {
+  implicit?: boolean;
+}
+
 export interface Subject {
   version: Version;
+  pendingCases?: ReadonlySet<string>;
   TransactionalError: abstract new (...args: never[]) => Error;
-  enableTransactions(dataSource: DataSource, name: string): void;
+  enableTransactional(dataSource: DataSource, name: string, options?: SetupOptions): void;
+  disableTransactional(dataSource: DataSource): void;
   runInTransaction<T>(fn: () => T | Promise<T>, options?: TransactionOptions): Promise<T>;
   Transactional(options?: TransactionOptions): MethodDecorator;
   beforeCommit(hook: () => unknown): void;

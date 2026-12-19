@@ -54,9 +54,11 @@ const toWrapOptions = (options: TransactionOptions = {}): WrapInTransactionOptio
 export const subject: Subject = {
   version: '0.6',
   TransactionalError,
-  enableTransactions: (dataSource, name) => {
+  enableTransactional: (dataSource, name, options) => {
+    if (options?.implicit !== undefined) notIn06('implicit');
     addTransactionalDataSource({ name, dataSource });
   },
+  disableTransactional: () => notIn06('disableTransactional'),
   runInTransaction: (fn, options) => Promise.resolve(runInTransaction(fn, toWrapOptions(options))),
   Transactional: (options) => Transactional(toWrapOptions(options)),
   beforeCommit: () => notIn06('beforeCommit'),

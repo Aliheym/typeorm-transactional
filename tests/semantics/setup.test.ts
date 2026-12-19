@@ -1,0 +1,110 @@
+import { describe, expect } from 'vitest';
+
+import { added, scenario } from './support/intent';
+import { useLedgers } from './support/ledger';
+import { expectToAbort, expectTransactionalError } from './support/outcomes';
+import { subject } from './support/subject';
+
+const { runInTransaction } = subject;
+
+const { default: ledger, second } = useLedgers('default', 'second');
+
+describe('enabling transactions on a DataSource', () => {
+  scenario(
+    'S01',
+    'naming a DataSource that is not enabled rejects before running the function',
+    added('§8'),
+    async () => {
+      let ran = false;
+
+      await expectTransactionalError(
+        runInTransaction(
+          async () => {
+            ran = true;
+          },
+          { dataSource: 'missing' },
+        ),
+        'UnknownDataSourceError',
+      );
+      expect(ran).toBe(false);
+    },
+  );
+
+  scenario(
+    'S02',
+    'enabling the same DataSource again changes nothing (#53)',
+    added('§5'),
+    async () => {
+      subject.enableTransactional(ledger.dataSource, 'default');
+      subject.enableTransactional(ledger.dataSource, 'default');
+
+      await expectToAbort(() => ledger.write('a'));
+
+      expect(await ledger.committedLabels()).toEqual([]);
+    },
+  );
+
+  scenario(
+    'S03',
+    'a DataSource that is disabled again runs without a transaction',
+    added('§8'),
+    async () => {
+      subject.disableTransactional(second.dataSource);
+      try {
+        await expectToAbort(() => second.write('a'));
+      } finally {
+        subject.enableTransactional(second.dataSource, 'second');
+      }
+
+      expect(await second.committedLabels()).toEqual(['a']);
+    },
+  );
+
+  scenario(
+    'S04',
+    'transactions keep working after the DataSource is destroyed and initialized again (#51)',
+    added('§5'),
+    async () => {
+      await second.dataSource.destroy();
+      await second.dataSource.initialize();
+
+      await expectToAbort(() => second.write('a'));
+
+      expect(await second.committedLabels()).toEqual([]);
+    },
+  );
+
+  scenario(
+    'S05',
+    "committing the transaction's own query runner from inside the scope is refused",
+    added('§5'),
+    async () => {
+      await expectToAbort(async () => {
+        const queryRunner = ledger.dataSource.createQueryRunner();
+        await queryRunner.query("INSERT INTO ledger (label) VALUES ('a')");
+        await expectTransactionalError(
+          queryRunner.commitTransaction(),
+          'TransactionOwnershipError',
+        );
+      });
+
+      expect(await ledger.committedLabels()).toEqual([]);
+    },
+  );
+
+  scenario(
+    'S06',
+    'returning while a savepoint started by user code is still open rolls back and rejects',
+    added('§5'),
+    async () => {
+      const outcome = runInTransaction(async () => {
+        await ledger.write('outer');
+        await ledger.dataSource.createQueryRunner().startTransaction();
+        await ledger.write('in savepoint');
+      });
+
+      await expectTransactionalError(outcome, 'UnfinishedSavepointError');
+      expect(await ledger.committedLabels()).toEqual([]);
+    },
+  );
+});
