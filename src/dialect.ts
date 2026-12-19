@@ -1,0 +1,84 @@
+import type { DataSource } from 'typeorm';
+
+import type { IsolationLevel } from './options';
+
+type DatabaseType = DataSource['options']['type'];
+
+type Family = 'postgres' | 'mysql' | 'sqlite' | 'other';
+
+const familyOf = (type: string): Family => {
+  switch (type) {
+    case 'postgres':
+    case 'cockroachdb':
+      return 'postgres';
+    case 'mysql':
+    case 'mariadb':
+      return 'mysql';
+    case 'sqlite':
+    case 'better-sqlite3':
+    case 'sqljs':
+    case 'capacitor':
+    case 'cordova':
+    case 'expo':
+    case 'nativescript':
+    case 'react-native':
+      return 'sqlite';
+    default:
+      return 'other';
+  }
+};
+
+interface ReadOnlyStatements {
+  beforeBegin?: string;
+  afterBegin?: string;
+}
+
+const readOnlyStatementsByFamily: Record<Family, ReadOnlyStatements | undefined> = {
+  postgres: { afterBegin: 'SET TRANSACTION READ ONLY' },
+  mysql: { beforeBegin: 'SET TRANSACTION READ ONLY' },
+  sqlite: {},
+  other: undefined,
+};
+
+export interface Dialect {
+  type: DatabaseType;
+  readOnlyStatements: ReadOnlyStatements | undefined;
+  sharesOneQueryRunner: boolean;
+}
+
+export const dialectOf = (dataSource: DataSource): Dialect => {
+  const { type } = dataSource.options;
+  const family = familyOf(type);
+
+  return {
+    type,
+    readOnlyStatements: readOnlyStatementsByFamily[family],
+    sharesOneQueryRunner: family === 'sqlite',
+  };
+};
+
+const typeormIsolationLevels = {
+  readUncommitted: 'READ UNCOMMITTED',
+  readCommitted: 'READ COMMITTED',
+  repeatableRead: 'REPEATABLE READ',
+  serializable: 'SERIALIZABLE',
+} as const;
+
+export const toTypeormIsolationLevel = (level: IsolationLevel | undefined) =>
+  level && typeormIsolationLevels[level];
+
+const transactionQueues = new WeakMap<DataSource, Promise<void>>();
+
+export const waitForTurnToTransact = async (dataSource: DataSource) => {
+  const previousTurn = transactionQueues.get(dataSource) ?? Promise.resolve();
+  let endTurn = () => {};
+  const ownTurn = new Promise<void>((resolve) => {
+    endTurn = resolve;
+  });
+  const queueAfterOwnTurn = previousTurn.then(() => ownTurn);
+
+  transactionQueues.set(dataSource, queueAfterOwnTurn);
+  await previousTurn;
+
+  return endTurn;
+};

@@ -1,0 +1,51 @@
+import type { DataSource } from 'typeorm';
+import { describe, expect, it } from 'vitest';
+
+import {
+  DataSourceNameTakenError,
+  enableTransactional,
+  runInTransaction,
+  TransactionalNotEnabledError,
+  UnsupportedDataSourceError,
+} from '../../src';
+
+describe('setup', () => {
+  it('rejects a transactional call before running it when no DataSource is enabled', async () => {
+    let ran = false;
+
+    await expect(
+      runInTransaction(() => {
+        ran = true;
+      }),
+    ).rejects.toBeInstanceOf(TransactionalNotEnabledError);
+    expect(ran).toBe(false);
+  });
+
+  it('refuses MongoDB DataSources', () => {
+    const mongo = { options: { type: 'mongodb' } } as DataSource;
+
+    expect(() => enableTransactional(mongo)).toThrow(UnsupportedDataSourceError);
+  });
+});
+
+describe('DataSource names', () => {
+  const fakeDataSource = () =>
+    ({
+      options: { type: 'postgres' },
+      isInitialized: false,
+      createQueryRunner: () => undefined,
+    }) as unknown as DataSource & { isInitialized: boolean };
+
+  it('refuses a name that two initialized DataSources were enabled under', async () => {
+    const first = fakeDataSource();
+    const second = fakeDataSource();
+    enableTransactional(first, { name: 'shared' });
+    enableTransactional(second, { name: 'shared' });
+    first.isInitialized = true;
+    second.isInitialized = true;
+
+    await expect(runInTransaction(() => {}, { dataSource: 'shared' })).rejects.toBeInstanceOf(
+      DataSourceNameTakenError,
+    );
+  });
+});

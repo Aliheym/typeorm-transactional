@@ -7,6 +7,15 @@
   "yaml": { "formatter": { "quoteStyle": "single" } },
   "linter": {
     "rules": {
+      "complexity": {
+        "noExcessiveCognitiveComplexity": {
+          "level": "error",
+          "options": { "maxAllowedComplexity": 15 }
+        }
+      },
+      "style": {
+        "noNestedTernary": "error"
+      },
       "nursery": {
         "noFloatingPromises": "error",
         "noMisusedPromises": "error"

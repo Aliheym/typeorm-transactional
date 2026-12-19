@@ -1,6 +1,6 @@
 import { describe, expect } from 'vitest';
 
-import { change, same, scenario } from './support/intent';
+import { added, change, same, scenario } from './support/intent';
 import { useLedgers } from './support/ledger';
 import { Abort, expectToAbort, expectTransactionalError, swallow } from './support/outcomes';
 import { byVersion, forVersion, subject } from './support/subject';
@@ -187,4 +187,98 @@ describe('ways of reaching the database inside a transaction', () => {
 
     expect(await second.committedLabels()).toEqual([]);
   });
+
+  scenario(
+    'A16',
+    'a named scope on the second DataSource inside a transaction on the first runs its own transaction',
+    same,
+    async () => {
+      await expectToAbort(async () => {
+        await ledger.write('outer');
+        await runInTransaction(() => second.write('a'), { dataSource: 'second' });
+        expect(await second.isCommitted('a')).toBe(true);
+      });
+
+      expect(await ledger.committedLabels()).toEqual([]);
+      expect(await second.committedLabels()).toEqual(['a']);
+    },
+  );
+
+  scenario(
+    'A17',
+    'inside a named scope on the second DataSource, queries on the first still join the outer transaction',
+    same,
+    async () => {
+      await expectToAbort(async () => {
+        await ledger.write('outer');
+        await runInTransaction(
+          async () => {
+            await second.write('a');
+            await ledger.write('inner');
+          },
+          { dataSource: 'second' },
+        );
+      });
+
+      expect(await ledger.committedLabels()).toEqual([]);
+      expect(await second.committedLabels()).toEqual(['a']);
+    },
+  );
+
+  scenario(
+    'A18',
+    'a DataSource enabled with implicit: false runs without a transaction in a plain scope',
+    added('§8'),
+    async () => {
+      subject.enableTransactional(second.dataSource, 'second', { implicit: false });
+      try {
+        await expectToAbort(async () => {
+          await ledger.write('outer');
+          await second.write('a');
+        });
+      } finally {
+        subject.enableTransactional(second.dataSource, 'second');
+      }
+
+      expect(await ledger.committedLabels()).toEqual([]);
+      expect(await second.committedLabels()).toEqual(['a']);
+    },
+  );
+
+  scenario(
+    'A19',
+    'a named scope on the second DataSource before the plain outer scope has queried runs its own transaction',
+    same,
+    async () => {
+      await expectToAbort(async () => {
+        await runInTransaction(() => second.write('a'), { dataSource: 'second' });
+        await ledger.write('outer');
+      });
+
+      expect(await ledger.committedLabels()).toEqual([]);
+      expect(await second.committedLabels()).toEqual(['a']);
+    },
+  );
+
+  scenario(
+    'A20',
+    'a plain call inside a named scope joins the transaction of each DataSource it queries',
+    same,
+    async () => {
+      await expectToAbort(async () => {
+        await ledger.write('outer');
+        await runInTransaction(
+          () =>
+            runInTransaction(async () => {
+              await ledger.write('inner');
+              await second.write('a');
+            }),
+          { dataSource: 'second' },
+        );
+      });
+
+      expect(await ledger.committedLabels()).toEqual([]);
+      expect(await second.committedLabels()).toEqual(['a']);
+    },
+  );
 });

@@ -81,13 +81,17 @@ jobs:
         run: pnpm test
 
   semantics:
-    name: Semantics matrix / TypeORM ${{ matrix.typeorm }} / ${{ matrix.storageDriver }}
+    name: Semantics matrix / ${{ matrix.subject }} / TypeORM ${{ matrix.typeorm }} / ${{ matrix.storageDriver }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
+        subject: ['0.6', '1.0']
         typeorm: ['0.3.10', '^0.3', '^1']
         storageDriver: ['ASYNC_LOCAL_STORAGE', 'CLS_HOOKED']
+        exclude:
+          - subject: '1.0'
+            storageDriver: CLS_HOOKED
 
     services:
       postgres:
@@ -126,6 +130,7 @@ jobs:
       - name: Semantics matrix
         run: pnpm vitest run --project semantics
         env:
+          TEST_SUBJECT: ${{ matrix.subject }}
           TEST_STORAGE_DRIVER: ${{ matrix.storageDriver }}
 
   ci-passed:

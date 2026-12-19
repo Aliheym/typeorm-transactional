@@ -61,7 +61,7 @@ export const useLedgers = <Name extends string>(...names: Name[]) => {
         synchronize: true,
       });
       await dataSource.initialize();
-      subject.enableTransactions(dataSource, name);
+      subject.enableTransactional(dataSource, name);
 
       const observer = await database.connectObserver(databaseName);
       observers.push(observer);

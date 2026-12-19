@@ -6,8 +6,10 @@ rollback outcomes, isolation, hooks, concurrency and the ways code reaches the d
 Every case runs against a subject chosen with `TEST_SUBJECT`:
 
 - `0.6` (default): the published 0.6.0 package (`typeorm-transactional-0.6`), the reference.
-- `1.0`: the rewrite, through `support/subjects/1.0.ts`. That adapter is written together with
-  the first 1.0 code; until then only the 0.6 run works.
+- `1.0`: the rewrite in `src/`, through `support/subjects/1.0.ts`. While the core is being
+  built, `pendingCases` in that adapter lists the cases whose 1.0 behaviour doesn't exist yet.
+  They run as expected failures, so a case that starts passing fails the run until it is taken
+  off the list.
 
 Cases use the version-neutral `subject` from `support/subject.ts` (1.0 names and camelCase
 option values; the 0.6 adapter maps them). Each case name ends with its intended 1.0 outcome:
