@@ -2,12 +2,23 @@ import { describe, expect } from 'vitest';
 import { added, change, same, scenario } from './support/intent';
 import { createBarrier, createLatch, nextMacrotask } from './support/latch';
 import { useLedger } from './support/ledger';
-import { Abort, expectTransactionalError, writeThenFailWith, writeWith } from './support/outcomes';
+import {
+  Abort,
+  expectTransactionalError,
+  runWith,
+  writeThenFailWith,
+  writeWith,
+} from './support/outcomes';
 import { byVersion, forVersion, type Propagation, subject } from './support/subject';
 
 const { runInTransaction, afterCommit } = subject;
 
 const ledger = useLedger();
+
+const swallowAbort = (outcome: Promise<unknown>) =>
+  outcome.catch((error: unknown) => {
+    if (!(error instanceof Abort)) throw error;
+  });
 
 const runSiblings = (propagation: Propagation) =>
   runInTransaction(() =>
@@ -214,6 +225,177 @@ describe('concurrent transactions', () => {
 
       await expectTransactionalError(outcome, 'ParallelSavepointError');
       expect(await ledger.committedLabels()).toEqual([]);
+    },
+  );
+
+  scenario(
+    'C11',
+    'a requiresNew call from work that outlived its transaction runs in its own transaction',
+    added('§6'),
+    async () => {
+      let late: Promise<unknown> | undefined;
+
+      await runInTransaction(async () => {
+        late = (async () => {
+          await nextMacrotask();
+          await writeWith(ledger, 'requiresNew', 'late');
+        })();
+      });
+      await late;
+
+      expect(await ledger.committedLabels()).toEqual(['late']);
+    },
+  );
+
+  scenario(
+    'C12',
+    'a query from a NESTED call that already returned is rejected and the outer commits',
+    added('§6'),
+    async () => {
+      await runInTransaction(async () => {
+        await ledger.write('outer');
+
+        let late: Promise<unknown> | undefined;
+        await runWith('nested', async () => {
+          late = (async () => {
+            await nextMacrotask();
+            await ledger.write('late');
+          })();
+        });
+
+        await expectTransactionalError(late as Promise<unknown>, 'TransactionAlreadyFinishedError');
+      });
+
+      expect(await ledger.committedLabels()).toEqual(['outer']);
+    },
+  );
+
+  scenario(
+    'C13',
+    "a sibling's query while a NESTED call's savepoint is open is rejected, not rolled back with it",
+    added('§6'),
+    async () => {
+      const nestedWrote = createLatch();
+      const siblingTried = createLatch();
+      let siblingOutcome: Promise<unknown> | undefined;
+
+      await runInTransaction(async () => {
+        siblingOutcome = (async () => {
+          await nestedWrote.opened;
+          try {
+            await ledger.write('sibling');
+          } finally {
+            siblingTried.open();
+          }
+        })();
+
+        await swallowAbort(
+          runWith('nested', async () => {
+            await ledger.write('nested');
+            nestedWrote.open();
+            await siblingTried.opened;
+            throw new Abort();
+          }),
+        );
+        await siblingOutcome.catch(() => undefined);
+      });
+
+      await expectTransactionalError(siblingOutcome as Promise<unknown>, 'ParallelSavepointError');
+      expect(await ledger.committedLabels()).toEqual([]);
+    },
+  );
+
+  scenario(
+    'C14',
+    "dataSource.transaction() from a sibling while another call's dataSource.transaction() is open",
+    added('§5'),
+    async () => {
+      const firstInserted = createLatch();
+      const siblingTried = createLatch();
+      let siblingOutcome: Promise<unknown> | undefined;
+
+      await runInTransaction(async () => {
+        const first = ledger.dataSource.transaction(async (manager) => {
+          await manager.insert('Entry', { label: 'first' });
+          firstInserted.open();
+          await siblingTried.opened;
+          throw new Abort();
+        });
+        siblingOutcome = (async () => {
+          await firstInserted.opened;
+          try {
+            await ledger.dataSource.transaction((manager) =>
+              manager.insert('Entry', { label: 'sibling' }),
+            );
+          } finally {
+            siblingTried.open();
+          }
+        })();
+
+        await swallowAbort(first);
+        await siblingOutcome.catch(() => undefined);
+      });
+
+      await expectTransactionalError(siblingOutcome as Promise<unknown>, 'ParallelSavepointError');
+      expect(await ledger.committedLabels()).toEqual([]);
+    },
+  );
+
+  scenario(
+    'C15',
+    "a sibling's query while a savepoint inside a NESTED call is open is rejected",
+    added('§6'),
+    async () => {
+      const nestedInserted = createLatch();
+      const siblingTried = createLatch();
+      let siblingOutcome: Promise<unknown> | undefined;
+
+      await runInTransaction(async () => {
+        siblingOutcome = (async () => {
+          await nestedInserted.opened;
+          try {
+            await ledger.write('sibling');
+          } finally {
+            siblingTried.open();
+          }
+        })();
+
+        await swallowAbort(
+          runWith('nested', () =>
+            ledger.dataSource.transaction(async (manager) => {
+              await manager.insert('Entry', { label: 'nested' });
+              nestedInserted.open();
+              await siblingTried.opened;
+              throw new Abort();
+            }),
+          ),
+        );
+        await siblingOutcome.catch(() => undefined);
+      });
+
+      await expectTransactionalError(siblingOutcome as Promise<unknown>, 'ParallelSavepointError');
+      expect(await ledger.committedLabels()).toEqual([]);
+    },
+  );
+
+  scenario(
+    'C16',
+    "a sibling's write started with a failing dataSource.transaction() is never lost silently",
+    added('§5'),
+    async () => {
+      const [, sibling] = await runInTransaction(() =>
+        Promise.allSettled([
+          ledger.dataSource.transaction(async (manager) => {
+            await manager.insert('Entry', { label: 'failed' });
+            throw new Abort();
+          }),
+          ledger.write('sibling'),
+        ]),
+      );
+
+      const siblingCommitted = await ledger.isCommitted('sibling');
+      expect(siblingCommitted).toBe(sibling.status === 'fulfilled');
+      expect(await ledger.isCommitted('failed')).toBe(false);
     },
   );
 });

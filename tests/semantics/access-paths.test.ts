@@ -321,4 +321,46 @@ describe('ways of reaching the database inside a transaction', () => {
       expect(await ledger.committedLabels()).toEqual(['c']);
     },
   );
+
+  scenario(
+    'A23',
+    'dataSource.transaction() after a helper function opened a savepoint on a QueryRunner',
+    added('§5'),
+    async () => {
+      await runInTransaction(async () => {
+        const queryRunner = ledger.dataSource.createQueryRunner();
+        const openSavepointWithRow = async () => {
+          await queryRunner.startTransaction();
+          await queryRunner.query("INSERT INTO ledger (label) VALUES ('a')");
+        };
+
+        await openSavepointWithRow();
+        await ledger.dataSource.transaction((manager) => manager.insert('Entry', { label: 'b' }));
+        await queryRunner.commitTransaction();
+      });
+
+      expect(await ledger.committedLabels()).toEqual(['a', 'b']);
+    },
+  );
+
+  scenario(
+    'A24',
+    "a QueryRunner's manager keeps working after a helper function opened its savepoint",
+    added('§5'),
+    async () => {
+      await runInTransaction(async () => {
+        const queryRunner = ledger.dataSource.createQueryRunner();
+        const openSavepointWithRow = async () => {
+          await queryRunner.startTransaction();
+          await queryRunner.manager.insert('Entry', { label: 'a' });
+        };
+
+        await openSavepointWithRow();
+        await queryRunner.manager.insert('Entry', { label: 'b' });
+        await queryRunner.commitTransaction();
+      });
+
+      expect(await ledger.committedLabels()).toEqual(['a', 'b']);
+    },
+  );
 });

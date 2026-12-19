@@ -2,13 +2,14 @@ import type { QueryRunner } from 'typeorm';
 
 import type { TypeormIsolationLevel } from './dialect';
 import { ParallelSavepointError } from './errors';
+import type { SavepointLayer } from './savepoint-layer';
 import type { Outcome } from './transaction';
 
 export interface Savepoint {
   readonly opener: object;
+  readonly layer: SavepointLayer | undefined;
   readonly level: number;
   opened: boolean;
-  entered: boolean;
 }
 
 export const transactionDepthOf = (runner: QueryRunner) =>
@@ -16,22 +17,54 @@ export const transactionDepthOf = (runner: QueryRunner) =>
 
 export class SavepointStack {
   private readonly savepoints: Savepoint[] = [];
-  wasUsedInParallel = false;
+  private usedInParallel = false;
 
   constructor(
     private readonly runner: QueryRunner,
-    private readonly callerIsInside: (savepoint: Savepoint) => boolean,
+    private readonly callerIsInside: (layer: SavepointLayer) => boolean,
   ) {}
 
-  get innermost() {
+  get wasUsedInParallel() {
+    return this.usedInParallel;
+  }
+
+  openForView(view: object, isolationLevel: TypeormIsolationLevel) {
+    return this.open(view, undefined, isolationLevel);
+  }
+
+  openForLayer(layer: SavepointLayer) {
+    return this.open(layer, layer, undefined);
+  }
+
+  assertCallerIsInsideOpenSavepoints() {
+    const innermostLayer = this.innermostLayer();
+    const belongsToAnotherCall =
+      innermostLayer !== undefined && !this.callerIsInside(innermostLayer);
+    if (belongsToAnotherCall) throw new ParallelSavepointError();
+  }
+
+  private innermostLayer() {
+    for (let index = this.savepoints.length - 1; index >= 0; index -= 1) {
+      const layer = this.savepoints[index]?.layer;
+      if (layer) return layer;
+    }
+
+    return undefined;
+  }
+
+  private get innermost() {
     return this.savepoints.at(-1);
   }
 
-  async open(opener: object, entered: boolean, isolationLevel?: TypeormIsolationLevel) {
-    this.assertNotParallel();
+  private async open(
+    opener: object,
+    layer: SavepointLayer | undefined,
+    isolationLevel: TypeormIsolationLevel,
+  ) {
+    this.assertNotParallel(opener);
 
     const level = transactionDepthOf(this.runner) + 1;
-    const savepoint: Savepoint = { opener, level, opened: false, entered };
+    const savepoint: Savepoint = { opener, layer, level, opened: false };
     this.savepoints.push(savepoint);
 
     try {
@@ -56,13 +89,21 @@ export class SavepointStack {
     }
   }
 
-  private assertNotParallel() {
-    const { innermost } = this;
-    if (!innermost) return;
+  private assertNotParallel(opener: object) {
+    try {
+      this.assertInnermostIsOpened();
+      this.assertCallerIsInsideOpenSavepoints();
+    } catch (error) {
+      const openerHoldsSavepoint = this.savepoints.some((savepoint) => savepoint.opener === opener);
+      if (openerHoldsSavepoint) this.usedInParallel = true;
 
-    const isStillOpening = !innermost.opened;
-    const belongsToAnotherCall = innermost.entered && !this.callerIsInside(innermost);
-    if (isStillOpening || belongsToAnotherCall) throw new ParallelSavepointError();
+      throw error;
+    }
+  }
+
+  private assertInnermostIsOpened() {
+    const isStillOpening = this.innermost?.opened === false;
+    if (isStillOpening) throw new ParallelSavepointError();
   }
 
   private endInnermost(outcome: Outcome) {
@@ -72,7 +113,7 @@ export class SavepointStack {
   }
 
   private async endOutOfOrder(savepoint: Savepoint, outcome: Outcome) {
-    this.wasUsedInParallel = true;
+    this.usedInParallel = true;
 
     if (outcome === 'commit') throw new ParallelSavepointError();
 

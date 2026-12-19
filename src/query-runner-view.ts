@@ -16,8 +16,8 @@ export class QueryRunnerView {
     runner: QueryRunner,
   ) {
     const overrides: Record<PropertyKey, unknown> = {
-      query: (...args: unknown[]) => this.run('query', args),
-      stream: (...args: unknown[]) => this.run('stream', args),
+      query: (...args: unknown[]) => connection.run('query', args),
+      stream: (...args: unknown[]) => connection.run('stream', args),
       startTransaction: (isolationLevel?: TypeormIsolationLevel) =>
         this.openSavepoint(isolationLevel),
       commitTransaction: () => this.commitSavepoint(),
@@ -47,20 +47,8 @@ export class QueryRunnerView {
 
   private managerForCaller() {
     this.manager ??= this.connection.createEntityManager(this.proxy);
-    this.enterOwnSavepoint();
 
     return this.manager;
-  }
-
-  private run(method: 'query' | 'stream', args: unknown[]) {
-    this.enterOwnSavepoint();
-
-    return this.connection.run(method, args);
-  }
-
-  private enterOwnSavepoint() {
-    const ownSavepoint = this.openedSavepoints.at(-1);
-    if (ownSavepoint) this.connection.enterSavepointOnFirstUse(ownSavepoint);
   }
 
   private async openSavepoint(isolationLevel: TypeormIsolationLevel) {

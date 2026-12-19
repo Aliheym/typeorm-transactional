@@ -361,4 +361,43 @@ describe('rollback-only exemptions and scopes', () => {
       expect(await ledger.committedLabels()).toEqual(['middle', 'outer']);
     },
   );
+
+  scenario(
+    'O19',
+    'a noRollbackFor function that throws rolls back and rejects with the original error',
+    added('§9'),
+    async () => {
+      const brokenPredicate = () => {
+        throw new TypeError('broken predicate');
+      };
+
+      await expectToAbort(() => ledger.write('a'), { noRollbackFor: brokenPredicate });
+
+      expect(await ledger.committedLabels()).toEqual([]);
+      await runInTransaction(() => ledger.write('next'));
+      expect(await ledger.committedLabels()).toEqual(['next']);
+    },
+  );
+
+  scenario(
+    'O20',
+    'a failed dataSource.transaction() rolls back its work even when the outer lists the error in noRollbackFor',
+    added('§9'),
+    async () => {
+      await runInTransaction(
+        async () => {
+          await swallow(
+            ledger.dataSource.transaction(async (manager) => {
+              await manager.insert('Entry', { label: 'declined' });
+              throw new PaymentDeclined();
+            }),
+          );
+          await ledger.write('after');
+        },
+        { noRollbackFor: [PaymentDeclined] },
+      );
+
+      expect(await ledger.committedLabels()).toEqual(['after']);
+    },
+  );
 });

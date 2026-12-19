@@ -1,6 +1,6 @@
 import type { DataSource, QueryRunner } from 'typeorm';
 
-import { currentScope, enterScopeForRestOfCall } from './context';
+import { currentScope } from './context';
 import {
   type Dialect,
   dialectOf,
@@ -21,7 +21,7 @@ import { QueryRunnerView } from './query-runner-view';
 import { describeDataSource } from './registry';
 import type { SavepointLayer } from './savepoint-layer';
 import { type Savepoint, SavepointStack, transactionDepthOf } from './savepoint-stack';
-import { enclosingTransactionHas, isInsideSavepoint, savepointLayersFor } from './scope';
+import { enclosingTransactionHas, isInsideLayer, savepointLayersFor } from './scope';
 import type { Outcome, Transaction } from './transaction';
 
 type AnyMethod = (...args: unknown[]) => unknown;
@@ -30,12 +30,13 @@ const ignore = () => {};
 
 const scopeOwnedTransactionDepth = 1;
 
-const callerIsInside = (savepoint: Savepoint) => isInsideSavepoint(currentScope(), savepoint);
+const callerIsInside = (layer: SavepointLayer) => isInsideLayer(currentScope(), layer);
 
 export class TransactionConnection {
   private readonly dialect: Dialect;
   private readonly savepoints: SavepointStack;
   private readonly inFlight = new Set<Promise<unknown>>();
+  private readonly views = new WeakSet<QueryRunner>();
   private began: Promise<void> | undefined;
   private startedTransaction = false;
   private endTurn = ignore;
@@ -59,7 +60,14 @@ export class TransactionConnection {
   }
 
   createQueryRunner(): QueryRunner {
-    return new QueryRunnerView(this, this.runner).proxy;
+    const { proxy } = new QueryRunnerView(this, this.runner);
+    this.views.add(proxy);
+
+    return proxy;
+  }
+
+  owns(queryRunner: QueryRunner) {
+    return this.views.has(queryRunner);
   }
 
   createEntityManager(view: QueryRunner) {
@@ -69,6 +77,7 @@ export class TransactionConnection {
   run(method: 'query' | 'stream', args: unknown[]) {
     return this.track(async () => {
       await this.enter();
+      this.savepoints.assertCallerIsInsideOpenSavepoints();
 
       const runOnRunner = this.runner[method] as AnyMethod;
       return runOnRunner.apply(this.runner, args);
@@ -82,7 +91,7 @@ export class TransactionConnection {
 
       await this.enter();
 
-      return this.savepoints.open(view, false, isolationLevel);
+      return this.savepoints.openForView(view, isolationLevel);
     });
   }
 
@@ -90,7 +99,7 @@ export class TransactionConnection {
     return this.track(async () => {
       await this.ensureBegun();
 
-      return this.savepoints.open(layer, true);
+      return this.savepoints.openForLayer(layer);
     });
   }
 
@@ -102,16 +111,6 @@ export class TransactionConnection {
     await this.settleInFlight();
 
     await this.endSavepoint(savepoint, outcome);
-  }
-
-  enterSavepointOnFirstUse(savepoint: Savepoint) {
-    const isFirstUse = !savepoint.entered && this.savepoints.innermost === savepoint;
-    if (!isFirstUse) return;
-
-    savepoint.entered = true;
-
-    const scope = currentScope();
-    if (scope) enterScopeForRestOfCall({ ...scope, enteredSavepoint: savepoint });
   }
 
   private async track<T>(work: () => Promise<T>): Promise<T> {

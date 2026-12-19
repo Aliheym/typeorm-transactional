@@ -1,4 +1,5 @@
 import type { TransactionConnection } from './connection';
+import { TransactionAlreadyFinishedError } from './errors';
 import { markRollbackOnly, type RollbackOnly, type RollbackUnit } from './rollback-unit';
 import type { Savepoint } from './savepoint-stack';
 import { endEach, type Outcome, type Transaction } from './transaction';
@@ -12,6 +13,7 @@ const openedOrUndefined = (savepoint: Promise<Savepoint>) =>
 export class SavepointLayer implements RollbackUnit {
   private readonly savepoints = new Map<TransactionConnection, Promise<Savepoint>>();
   rollbackOnly: RollbackOnly | undefined;
+  private ended = false;
 
   constructor(readonly transaction: Transaction) {}
 
@@ -20,6 +22,8 @@ export class SavepointLayer implements RollbackUnit {
   }
 
   openOn(connection: TransactionConnection) {
+    if (this.ended) throw new TransactionAlreadyFinishedError();
+
     const existing = this.savepoints.get(connection);
     if (existing !== undefined) return existing;
 
@@ -30,6 +34,8 @@ export class SavepointLayer implements RollbackUnit {
   }
 
   async end(outcome: Outcome) {
+    this.ended = true;
+
     await endEach(this.savepoints, async ([connection, pending]) => {
       const savepoint = await openedOrUndefined(pending);
       if (savepoint) await connection.endLayerSavepoint(savepoint, outcome);

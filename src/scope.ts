@@ -2,13 +2,11 @@ import type { DataSource } from 'typeorm';
 
 import type { RollbackUnit } from './rollback-unit';
 import type { SavepointLayer } from './savepoint-layer';
-import type { Savepoint } from './savepoint-stack';
 import type { Transaction } from './transaction';
 
 interface ScopeBase {
   readonly outer: Scope | undefined;
   readonly dataSource: DataSource | undefined;
-  readonly enteredSavepoint?: Savepoint;
 }
 
 export interface TransactionScope extends ScopeBase {
@@ -143,8 +141,9 @@ export const innermostUnit = (scope: Scope | undefined): RollbackUnit | undefine
 export const innermostUnitOn = (
   scope: Scope | undefined,
   dataSource: DataSource,
+  acceptUnclaimed: boolean,
 ): RollbackUnit | undefined => {
-  const { transaction } = findTransaction(scope, dataSource, false);
+  const { transaction } = findTransaction(scope, dataSource, acceptUnclaimed);
   if (!transaction) return undefined;
 
   const [innermostLayer] = savepointLayersFor(scope, transaction, dataSource);
@@ -152,12 +151,9 @@ export const innermostUnitOn = (
   return innermostLayer ?? transaction;
 };
 
-export const isInsideSavepoint = (scope: Scope | undefined, savepoint: Savepoint) => {
+export const isInsideLayer = (scope: Scope | undefined, layer: SavepointLayer) => {
   for (let current = scope; current; current = current.outer) {
-    if (current.enteredSavepoint === savepoint) return true;
-
-    const opensThisSavepoint = current.kind === 'nested' && current.layer === savepoint.opener;
-    if (opensThisSavepoint) return true;
+    if (current.kind === 'nested' && current.layer === layer) return true;
   }
 
   return false;

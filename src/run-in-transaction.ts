@@ -7,8 +7,8 @@ import {
   UnexpectedRollbackError,
 } from './errors';
 import { assertJoinableIsolation } from './isolation';
-import type { TransactionOptions } from './options';
-import { assertAnyDataSourceEnabled, resolveDataSource } from './registry';
+import type { Propagation, TransactionOptions } from './options';
+import { assertAnyDataSourceEnabled, enlistsImplicitly, resolveDataSource } from './registry';
 import { type RollbackUnit, rollsBackOn } from './rollback-unit';
 import { SavepointLayer } from './savepoint-layer';
 import { innermostUnit, innermostUnitOn, type Scope } from './scope';
@@ -81,12 +81,17 @@ const withCause = (error: unknown, cause: unknown) => {
   return error;
 };
 
+const assertCanJoin = (options: TransactionOptions, unit: RollbackUnit) => {
+  unit.transaction.assertNotFinished();
+  assertJoinableIsolation(options.isolationLevel, unit.transaction);
+};
+
 const runSuspended = <T>({ fn, outer, dataSource }: Call<T>) =>
   runInScope({ kind: 'suspended', outer, dataSource }, fn);
 
 const runJoined = async <T>(call: Call<T>, unit: RollbackUnit) => {
   const { fn, options, outer, dataSource } = call;
-  assertJoinableIsolation(options.isolationLevel, unit.transaction);
+  assertCanJoin(options, unit);
 
   try {
     return await runInScope({ kind: 'joined', outer, dataSource, unit }, fn);
@@ -99,7 +104,7 @@ const runJoined = async <T>(call: Call<T>, unit: RollbackUnit) => {
 
 const runNested = async <T>(call: Call<T>, parent: RollbackUnit) => {
   const { fn, options, outer, dataSource } = call;
-  assertJoinableIsolation(options.isolationLevel, parent.transaction);
+  assertCanJoin(options, parent);
 
   const layer = new SavepointLayer(parent.transaction);
   const result = await settle(async () =>
@@ -197,11 +202,15 @@ const runInOwnTransaction = async <T>(call: Call<T>, joinsOuter: boolean) => {
   return finishOwnTransaction(transaction, options, result, participant);
 };
 
-const activeUnit = (outer: Scope | undefined, dataSource: DataSource | undefined) => {
-  const unit = dataSource ? innermostUnitOn(outer, dataSource) : innermostUnit(outer);
-  unit?.transaction.assertNotFinished();
+const activeUnit = (
+  outer: Scope | undefined,
+  dataSource: DataSource | undefined,
+  propagation: Propagation,
+) => {
+  if (!dataSource) return innermostUnit(outer);
 
-  return unit;
+  const joinsUnclaimedOuter = propagation !== 'required' && enlistsImplicitly(dataSource);
+  return innermostUnitOn(outer, dataSource, joinsUnclaimedOuter);
 };
 
 const resolveOptionalDataSource = (options: TransactionOptions) => {
@@ -214,7 +223,7 @@ const runRequired = <T>(call: Call<T>, active: RollbackUnit | undefined) => {
   const isPlain = call.dataSource === undefined;
   if (active && !isPlain) return runJoined(call, active);
 
-  if (active) assertJoinableIsolation(call.options.isolationLevel, active.transaction);
+  if (active) assertCanJoin(call.options, active);
 
   return runInOwnTransaction(call, isPlain);
 };
@@ -232,7 +241,8 @@ const runMandatory = <T>(call: Call<T>, active: RollbackUnit | undefined) => {
 };
 
 const runNever = <T>(call: Call<T>, active: RollbackUnit | undefined) => {
-  if (active) throw new TransactionNotAllowedError();
+  const runsInsideTransaction = active !== undefined && !active.transaction.isFinished;
+  if (runsInsideTransaction) throw new TransactionNotAllowedError();
 
   return runSuspended(call);
 };
@@ -253,9 +263,10 @@ export const runInTransaction = async <T>(
   const outer = currentScope();
   const dataSource = resolveOptionalDataSource(options);
   const call: Call<T> = { fn, options, outer, dataSource };
-  const active = activeUnit(outer, dataSource);
+  const propagation = options.propagation ?? 'required';
+  const active = activeUnit(outer, dataSource, propagation);
 
-  switch (options.propagation ?? 'required') {
+  switch (propagation) {
     case 'required':
       return runRequired(call, active);
     case 'supports':

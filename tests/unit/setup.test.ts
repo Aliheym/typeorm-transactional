@@ -34,6 +34,8 @@ describe('DataSource names', () => {
       options: { type: 'postgres' },
       isInitialized: false,
       createQueryRunner: () => undefined,
+      createEntityManager: () => ({ transaction: async () => undefined }),
+      manager: { transaction: async () => undefined },
     }) as unknown as DataSource & { isInitialized: boolean };
 
   it('refuses a name that two initialized DataSources were enabled under', async () => {

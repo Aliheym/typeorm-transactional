@@ -72,6 +72,14 @@ export class Transaction implements RollbackUnit {
     return dialectOf(dataSource).defaultIsolationLevel;
   }
 
+  owns(queryRunner: QueryRunner) {
+    for (const connection of this.connections.values()) {
+      if (connection.owns(queryRunner)) return true;
+    }
+
+    return false;
+  }
+
   hasBegunOn(dataSource: DataSource) {
     return this.connections.get(dataSource)?.hasBegun ?? false;
   }
