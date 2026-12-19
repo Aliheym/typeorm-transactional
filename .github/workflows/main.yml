@@ -35,6 +35,15 @@ jobs:
       - name: Build
         run: npm run build
 
+      - name: ESM import smoke test
+        run: |
+          npm pack --pack-destination "$RUNNER_TEMP"
+          mkdir "$RUNNER_TEMP/esm-app"
+          cd "$RUNNER_TEMP/esm-app"
+          npm init -y
+          npm install --prefer-offline --no-audit --no-fund "$RUNNER_TEMP"/typeorm-transactional-*.tgz typeorm@^0.3 reflect-metadata
+          node "$GITHUB_WORKSPACE/scripts/esm-import-smoke-test.mjs"
+
   tests:
     name: Node ${{ matrix.node }} / TypeORM ${{ matrix.typeorm }} / ${{ matrix.storageDriver }}
     runs-on: ubuntu-latest
@@ -145,14 +154,8 @@ jobs:
       - name: Install
         run: npm ci
 
-      # The Nest integration tests need @nestjs/typeorm 11, the first line that
-      # supports TypeORM 1.x (Nest 12 is ESM-only and the Jest setup can't load it).
-      # --legacy-peer-deps because the other dev dependencies still pin Nest 9.
       - name: Install TypeORM 1.x
-        run: >-
-          npm install --no-save --legacy-peer-deps
-          "typeorm@^1"
-          "@nestjs/typeorm@^11" "@nestjs/common@^11" "@nestjs/core@^11" "@nestjs/testing@^11"
+        run: npm install --no-save "typeorm@^1"
 
       - name: Show versions
         run: node --version && npm ls typeorm || true

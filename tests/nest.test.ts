@@ -1,3 +1,4 @@
+import './setup-web-crypto-on-node-18';
 import { Test, TestingModule } from '@nestjs/testing';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
@@ -81,22 +82,22 @@ describe('Integration with Nest.js', () => {
     const readPost = await readerService.findUserByName(name);
     expect(readPost?.name).toBe(name);
 
-    expect(onTransactionCompleteSpy).toBeCalledTimes(1);
-    expect(onTransactionCompleteSpy).toBeCalledWith(true);
+    expect(onTransactionCompleteSpy).toHaveBeenCalledTimes(1);
+    expect(onTransactionCompleteSpy).toHaveBeenCalledWith(true);
   });
 
   it('should fail to create a user using service if error was thrown', async () => {
     const name = 'John Doe';
     const onTransactionCompleteSpy = jest.fn();
 
-    expect(() =>
+    await expect(() =>
       writerService.createUserAndThrow(name, onTransactionCompleteSpy),
-    ).rejects.toThrowError();
+    ).rejects.toThrow();
 
     const readPost = await readerService.findUserByName(name);
     expect(readPost).toBeNull();
 
-    expect(onTransactionCompleteSpy).toBeCalledTimes(1);
-    expect(onTransactionCompleteSpy).toBeCalledWith(false);
+    expect(onTransactionCompleteSpy).toHaveBeenCalledTimes(1);
+    expect(onTransactionCompleteSpy).toHaveBeenCalledWith(false);
   });
 });
