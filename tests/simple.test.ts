@@ -18,7 +18,7 @@ import { Counter } from './entities/Counter.entity';
 import { UserRepository } from './repositories/user.repository';
 import { extendUserRepository } from './repositories/extend-user-repository';
 
-import { sleep, getCurrentTransactionId } from './utils';
+import { sleep, getCurrentTransactionId, isUserCreatedInCurrentTransaction } from './utils';
 
 const dataSource: DataSource = new DataSource({
   type: 'postgres',
@@ -147,43 +147,29 @@ describe('Transactional', () => {
     // We want to check that `save` doesn't create any intermediate transactions
     describe('Repository', () => {
       it('should not create any intermediate transactions', async () => {
-        let transactionIdA: number | null = null;
-        let transactionIdB: number | null = null;
-
         const userRepository = dataSource.getRepository(User);
 
         await runInTransaction(async () => {
-          transactionIdA = await getCurrentTransactionId(dataSource);
           await userRepository.save(new User('John Doe', 100));
+
+          expect(await isUserCreatedInCurrentTransaction(dataSource, 'John Doe')).toBe(true);
         });
 
-        await runInTransaction(async () => {
-          transactionIdB = await getCurrentTransactionId(dataSource);
-        });
-
-        let transactionDiff = transactionIdB! - transactionIdA!;
-        expect(transactionDiff).toBe(1);
+        expect.assertions(1);
       });
     });
 
     describe('Extend Repository', () => {
       it('should not create any intermediate transactions', async () => {
-        let transactionIdA: number | null = null;
-        let transactionIdB: number | null = null;
-
         const customRepository = extendUserRepository(dataSource.getRepository(User));
 
         await runInTransaction(async () => {
-          transactionIdA = await getCurrentTransactionId(dataSource);
           await customRepository.save(new User('John Doe', 100));
+
+          expect(await isUserCreatedInCurrentTransaction(dataSource, 'John Doe')).toBe(true);
         });
 
-        await runInTransaction(async () => {
-          transactionIdB = await getCurrentTransactionId(dataSource);
-        });
-
-        let transactionDiff = transactionIdB! - transactionIdA!;
-        expect(transactionDiff).toBe(1);
+        expect.assertions(1);
       });
     });
 
