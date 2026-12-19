@@ -448,7 +448,7 @@ describe('Transactional', () => {
 
       await expect(
         runInTransaction(() => userRepository.find(), { propagation: Propagation.MANDATORY }),
-      ).rejects.toThrowError(TransactionalError);
+      ).rejects.toThrow(TransactionalError);
     });
 
     it('should support "REQUIRES_NEW" propagation', async () => {
@@ -515,7 +515,7 @@ describe('Transactional', () => {
       await runInTransaction(async () => {
         expect(() =>
           runInTransaction(() => userRepository.find(), { propagation: Propagation.NEVER }),
-        ).rejects.toThrowError(TransactionalError);
+        ).rejects.toThrow(TransactionalError);
       });
     });
   });
@@ -587,7 +587,7 @@ describe('Transactional', () => {
     it('names addTransactionalDataSource in the error', () => {
       expect(() =>
         runInTransaction(async () => undefined, { connectionName: 'not-registered' }),
-      ).toThrowError('please call addTransactionalDataSource() before application start.');
+      ).toThrow('please call addTransactionalDataSource() before application start.');
     });
   });
 

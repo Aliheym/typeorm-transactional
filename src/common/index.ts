@@ -1,3 +1,4 @@
+/// <reference types="node" preserve="true" />
 import { DataSource, EntityManager, Repository } from 'typeorm';
 import { EventEmitter } from 'events';
 

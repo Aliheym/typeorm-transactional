@@ -1,3 +1,4 @@
+/// <reference types="node" preserve="true" />
 import { EventEmitter } from 'events';
 
 import {
@@ -8,7 +9,7 @@ import {
 } from '../common';
 import { StorageDriver } from '../storage/driver/interface';
 
-export const getTransactionalContextHook = () => {
+export const getTransactionalContextHook = (): EventEmitter => {
   const context = getTransactionalContext();
 
   const emitter = getHookInContext(context);
@@ -43,7 +44,7 @@ export const runAndTriggerHooks = async (hook: EventEmitter, cb: () => unknown) 
   }
 };
 
-export const createEventEmitterInNewContext = (context: StorageDriver) => {
+export const createEventEmitterInNewContext = (context: StorageDriver): EventEmitter => {
   const options = getTransactionalOptions();
 
   const emitter = new EventEmitter();
