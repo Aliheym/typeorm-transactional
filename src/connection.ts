@@ -1,13 +1,27 @@
-import type { DataSource, EntityManager, QueryRunner } from 'typeorm';
+import type { DataSource, QueryRunner } from 'typeorm';
 
-import { type Dialect, dialectOf, toTypeormIsolationLevel, waitForTurnToTransact } from './dialect';
+import { currentScope, enterScopeForRestOfCall } from './context';
 import {
+  type Dialect,
+  dialectOf,
+  fromTypeormIsolationLevel,
+  type TypeormIsolationLevel,
+  toTypeormIsolationLevel,
+  waitForTurnToTransact,
+} from './dialect';
+import {
+  ParallelSavepointError,
+  SingleConnectionError,
   TransactionBeginError,
-  TransactionOwnershipError,
   UnfinishedSavepointError,
 } from './errors';
+import { assertJoinableIsolation } from './isolation';
 import type { TransactionDefaults } from './options';
+import { QueryRunnerView } from './query-runner-view';
 import { describeDataSource } from './registry';
+import type { SavepointLayer } from './savepoint-layer';
+import { type Savepoint, SavepointStack, transactionDepthOf } from './savepoint-stack';
+import { enclosingTransactionHas, isInsideSavepoint, savepointLayersFor } from './scope';
 import type { Outcome, Transaction } from './transaction';
 
 type AnyMethod = (...args: unknown[]) => unknown;
@@ -16,15 +30,14 @@ const ignore = () => {};
 
 const scopeOwnedTransactionDepth = 1;
 
-const transactionDepthOf = (runner: QueryRunner) =>
-  (runner as unknown as { transactionDepth: number }).transactionDepth;
+const callerIsInside = (savepoint: Savepoint) => isInsideSavepoint(currentScope(), savepoint);
 
 export class TransactionConnection {
   private readonly dialect: Dialect;
+  private readonly savepoints: SavepointStack;
   private readonly inFlight = new Set<Promise<unknown>>();
   private began: Promise<void> | undefined;
-  private view: QueryRunner | undefined;
-  private manager: EntityManager | undefined;
+  private startedTransaction = false;
   private endTurn = ignore;
 
   constructor(
@@ -34,67 +47,71 @@ export class TransactionConnection {
     private readonly settings: TransactionDefaults,
   ) {
     this.dialect = dialectOf(dataSource);
+    this.savepoints = new SavepointStack(runner, callerIsInside);
+  }
+
+  get isFinished() {
+    return this.transaction.isFinished;
+  }
+
+  get hasBegun() {
+    return this.began !== undefined;
   }
 
   createQueryRunner(): QueryRunner {
-    this.view ??= this.createView();
-
-    return this.view;
+    return new QueryRunnerView(this, this.runner).proxy;
   }
 
-  private createView(): QueryRunner {
-    const overrides: Record<PropertyKey, unknown> = {
-      query: this.afterBegin('query'),
-      stream: this.afterBegin('stream'),
-      startTransaction: this.afterBegin('startTransaction'),
-      commitTransaction: this.ifSavepointOpen('commitTransaction'),
-      rollbackTransaction: this.ifSavepointOpen('rollbackTransaction'),
-      release: async () => {},
-    };
+  createEntityManager(view: QueryRunner) {
+    return this.dataSource.createEntityManager(view);
+  }
 
-    return new Proxy(this.runner, {
-      get: (target, property, receiver) => {
-        if (Object.hasOwn(overrides, property)) return overrides[property];
+  run(method: 'query' | 'stream', args: unknown[]) {
+    return this.track(async () => {
+      await this.enter();
 
-        if (this.transaction.isFinished) return Reflect.get(target, property, receiver);
-
-        return this.whileOpen(property, () => Reflect.get(target, property, receiver));
-      },
+      const runOnRunner = this.runner[method] as AnyMethod;
+      return runOnRunner.apply(this.runner, args);
     });
   }
 
-  private whileOpen(property: PropertyKey, readFromRunner: () => unknown) {
-    switch (property) {
-      case 'manager':
-        this.manager ??= this.dataSource.createEntityManager(this.createQueryRunner());
-        return this.manager;
-      case 'isTransactionActive':
-        return true;
-      case 'isReleased':
-        return false;
-      default:
-        return readFromRunner();
-    }
+  openSavepoint(view: QueryRunnerView, isolationLevel: TypeormIsolationLevel) {
+    return this.track(async () => {
+      const requestedLevel = fromTypeormIsolationLevel(isolationLevel);
+      assertJoinableIsolation(requestedLevel, this.transaction);
+
+      await this.enter();
+
+      return this.savepoints.open(view, false, isolationLevel);
+    });
   }
 
-  private afterBegin(method: 'query' | 'stream' | 'startTransaction') {
-    return (...args: unknown[]) =>
-      this.track(async () => {
-        await this.enter();
+  openLayerSavepoint(layer: SavepointLayer) {
+    return this.track(async () => {
+      await this.ensureBegun();
 
-        const run = this.runner[method] as AnyMethod;
-        return run.apply(this.runner, args);
-      });
+      return this.savepoints.open(layer, true);
+    });
   }
 
-  private ifSavepointOpen(method: 'commitTransaction' | 'rollbackTransaction') {
-    return () =>
-      this.track(async () => {
-        const savepointIsOpen = transactionDepthOf(this.runner) > scopeOwnedTransactionDepth;
-        if (!savepointIsOpen) throw new TransactionOwnershipError(method);
+  endSavepoint(savepoint: Savepoint, outcome: Outcome) {
+    return this.track(() => this.savepoints.end(savepoint, outcome));
+  }
 
-        await this.runner[method]();
-      });
+  async endLayerSavepoint(savepoint: Savepoint, outcome: Outcome) {
+    await this.settleInFlight();
+
+    await this.endSavepoint(savepoint, outcome);
+  }
+
+  enterSavepointOnFirstUse(savepoint: Savepoint) {
+    const isFirstUse = !savepoint.entered && this.savepoints.innermost === savepoint;
+    if (!isFirstUse) return;
+
+    savepoint.entered = true;
+
+    const scope = currentScope();
+    if (scope) enterScopeForRestOfCall({ ...scope, enteredSavepoint: savepoint });
   }
 
   private async track<T>(work: () => Promise<T>): Promise<T> {
@@ -114,13 +131,31 @@ export class TransactionConnection {
     while (this.inFlight.size > 0) await Promise.allSettled(this.inFlight);
   }
 
-  private enter() {
+  private async enter() {
+    const layers = savepointLayersFor(currentScope(), this.transaction, this.dataSource);
+    const outermostFirst = layers.reverse();
+
+    await this.ensureBegun();
+
+    for (const layer of outermostFirst) await layer.openOn(this);
+  }
+
+  private ensureBegun() {
     if (!this.began) {
+      this.assertTheOneConnectionIsFree();
       this.transaction.claim(this.dataSource);
       this.began = this.begin();
     }
 
     return this.began;
+  }
+
+  private assertTheOneConnectionIsFree() {
+    if (!this.dialect.sharesOneQueryRunner) return;
+
+    const scope = currentScope();
+    const enclosingHoldsIt = enclosingTransactionHas(scope, this.transaction, this.dataSource);
+    if (enclosingHoldsIt) throw new SingleConnectionError(this.dialect.type);
   }
 
   private async begin() {
@@ -135,8 +170,9 @@ export class TransactionConnection {
   private async startTransaction() {
     const { isolationLevel, readOnly } = this.settings;
     const statements = readOnly ? this.dialect.readOnlyStatements : {};
-    if (!statements)
+    if (!statements) {
       throw new Error(`readOnly transactions are not supported on ${this.dialect.type}`);
+    }
 
     if (this.dialect.sharesOneQueryRunner) {
       this.endTurn = await waitForTurnToTransact(this.dataSource);
@@ -145,12 +181,13 @@ export class TransactionConnection {
     if (statements.beforeBegin) await this.runner.query(statements.beforeBegin);
 
     await this.runner.startTransaction(toTypeormIsolationLevel(isolationLevel));
+    this.startedTransaction = true;
 
     if (statements.afterBegin) await this.runner.query(statements.afterBegin);
   }
 
   private async abandon() {
-    if (this.runner.isTransactionActive) await this.rollbackEverything().catch(ignore);
+    if (this.startedTransaction) await this.rollbackEverything().catch(ignore);
 
     await this.release();
   }
@@ -177,7 +214,7 @@ export class TransactionConnection {
     if (outcome === 'rollback') return this.rollbackEverything();
 
     try {
-      this.assertNoSavepointLeftOpen();
+      this.assertSavepointsUsedInOrder();
       await this.runner.commitTransaction();
     } catch (error) {
       await this.rollbackEverything().catch(ignore);
@@ -185,7 +222,9 @@ export class TransactionConnection {
     }
   }
 
-  private assertNoSavepointLeftOpen() {
+  private assertSavepointsUsedInOrder() {
+    if (this.savepoints.wasUsedInParallel) throw new ParallelSavepointError();
+
     const openSavepoints = transactionDepthOf(this.runner) - scopeOwnedTransactionDepth;
     if (openSavepoints > 0) {
       throw new UnfinishedSavepointError(describeDataSource(this.dataSource), openSavepoints);

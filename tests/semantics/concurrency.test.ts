@@ -1,5 +1,5 @@
 import { describe, expect } from 'vitest';
-import { change, same, scenario } from './support/intent';
+import { added, change, same, scenario } from './support/intent';
 import { createBarrier, createLatch, nextMacrotask } from './support/latch';
 import { useLedger } from './support/ledger';
 import { Abort, expectTransactionalError, writeThenFailWith, writeWith } from './support/outcomes';
@@ -180,4 +180,40 @@ describe('concurrent transactions', () => {
 
     expect(await ledger.committedLabels()).toEqual(labels.filter((_, index) => index % 2 === 0));
   });
+
+  scenario(
+    'C09',
+    'dataSource.transaction() calls started in parallel inside a transaction',
+    added('§5'),
+    async () => {
+      const outcome = runInTransaction(() =>
+        Promise.all([
+          ledger.dataSource.transaction((manager) => manager.insert('Entry', { label: 'a' })),
+          ledger.dataSource.transaction((manager) => manager.insert('Entry', { label: 'b' })),
+        ]),
+      );
+
+      await expectTransactionalError(outcome, 'ParallelSavepointError');
+      expect(await ledger.committedLabels()).toEqual([]);
+    },
+  );
+
+  scenario(
+    'C10',
+    'manager.transaction() calls started in parallel on one manager',
+    added('§5'),
+    async () => {
+      const outcome = runInTransaction(() =>
+        ledger.dataSource.transaction((manager) =>
+          Promise.all([
+            manager.transaction((inner) => inner.insert('Entry', { label: 'a' })),
+            manager.transaction((inner) => inner.insert('Entry', { label: 'b' })),
+          ]),
+        ),
+      );
+
+      await expectTransactionalError(outcome, 'ParallelSavepointError');
+      expect(await ledger.committedLabels()).toEqual([]);
+    },
+  );
 });

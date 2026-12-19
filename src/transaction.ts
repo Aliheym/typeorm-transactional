@@ -1,9 +1,11 @@
 import type { DataSource, QueryRunner, ReplicationMode } from 'typeorm';
 
 import { TransactionConnection } from './connection';
+import { dialectOf } from './dialect';
 import { CrossDatabaseError, TransactionAlreadyFinishedError } from './errors';
-import type { TransactionDefaults, TransactionOptions } from './options';
+import type { IsolationLevel, TransactionDefaults, TransactionOptions } from './options';
 import { defaultsOf, describeDataSource, soleImplicitDataSource } from './registry';
+import { markRollbackOnly, type RollbackOnly, type RollbackUnit } from './rollback-unit';
 
 export type Outcome = 'commit' | 'rollback';
 
@@ -15,10 +17,10 @@ const withoutUndefined = <T extends object>(values: T) => {
   return Object.fromEntries(definedEntries) as T;
 };
 
-const endAll = async (connections: Iterable<TransactionConnection>, outcome: Outcome) => {
+export const endEach = async <T>(items: Iterable<T>, end: (item: T) => Promise<void>) => {
   let firstFailure: { error: unknown } | undefined;
-  for (const connection of connections) {
-    await connection.end(outcome).catch((error: unknown) => {
+  for (const item of items) {
+    await end(item).catch((error: unknown) => {
       firstFailure ??= { error };
     });
   }
@@ -26,14 +28,18 @@ const endAll = async (connections: Iterable<TransactionConnection>, outcome: Out
   if (firstFailure) throw firstFailure.error;
 };
 
-export class Transaction {
+export class Transaction implements RollbackUnit {
   private readonly connections = new Map<DataSource, TransactionConnection>();
+  private readonly ownSettings: TransactionDefaults;
   private finished = false;
+  rollbackOnly: RollbackOnly | undefined;
 
   constructor(
-    private readonly options: TransactionOptions,
+    options: TransactionOptions,
     private claimedBy: DataSource | undefined,
-  ) {}
+  ) {
+    this.ownSettings = withoutUndefined(options);
+  }
 
   get dataSource() {
     return this.claimedBy ?? soleImplicitDataSource();
@@ -41,6 +47,37 @@ export class Transaction {
 
   get isFinished() {
     return this.finished;
+  }
+
+  get transaction() {
+    return this;
+  }
+
+  get hasConnections() {
+    return this.connections.size > 0;
+  }
+
+  get settings(): TransactionDefaults {
+    const { dataSource } = this;
+    if (!dataSource) return this.ownSettings;
+
+    return this.settingsFor(dataSource);
+  }
+
+  get isolationLevel(): IsolationLevel | undefined {
+    const { dataSource } = this;
+    const explicitLevel = this.settings.isolationLevel;
+    if (explicitLevel || !dataSource) return explicitLevel;
+
+    return dialectOf(dataSource).defaultIsolationLevel;
+  }
+
+  hasBegunOn(dataSource: DataSource) {
+    return this.connections.get(dataSource)?.hasBegun ?? false;
+  }
+
+  markRollbackOnly(cause: unknown) {
+    markRollbackOnly(this, cause);
   }
 
   assertNotFinished() {
@@ -68,12 +105,13 @@ export class Transaction {
   }
 
   private settingsFor(dataSource: DataSource): TransactionDefaults {
-    return { ...defaultsOf(dataSource), ...withoutUndefined(this.options) };
+    return { ...defaultsOf(dataSource), ...this.ownSettings };
   }
 
   claim(dataSource: DataSource) {
     const owner = this.dataSource;
-    if (owner && owner !== dataSource) {
+    const ownedByAnother = owner !== undefined && owner !== dataSource;
+    if (ownedByAnother) {
       throw new CrossDatabaseError(describeDataSource(owner), describeDataSource(dataSource));
     }
 
@@ -83,6 +121,6 @@ export class Transaction {
   async finish(outcome: Outcome) {
     this.finished = true;
 
-    await endAll(this.connections.values(), outcome);
+    await endEach(this.connections.values(), (connection) => connection.end(outcome));
   }
 }

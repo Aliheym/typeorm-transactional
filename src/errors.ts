@@ -115,6 +115,82 @@ export class UnfinishedSavepointError extends TransactionalError {
   }
 }
 
+export class UnexpectedRollbackError extends TransactionalError {
+  readonly code = 'TRANSACTIONAL_UNEXPECTED_ROLLBACK';
+
+  constructor(cause: unknown) {
+    super(
+      "The transaction was rolled back because a transactional call inside it failed and its error was caught. To carry on after an inner failure, give the inner call propagation 'nested', list the error in noRollbackFor, or mark a read-only inner call with readOnly: true.",
+      { cause },
+    );
+  }
+}
+
+export class TransactionRequiredError extends TransactionalError {
+  readonly code = 'TRANSACTIONAL_REQUIRED';
+
+  constructor() {
+    super(
+      "This call has propagation 'mandatory' but runs outside any transaction. Call it from a transactional method, or use propagation 'required'.",
+    );
+  }
+}
+
+export class TransactionNotAllowedError extends TransactionalError {
+  readonly code = 'TRANSACTIONAL_NOT_ALLOWED';
+
+  constructor() {
+    super(
+      "This call has propagation 'never' but runs inside a transaction. Call it outside the transaction, or use propagation 'notSupported' to suspend it.",
+    );
+  }
+}
+
+export class ParallelSavepointError extends TransactionalError {
+  readonly code = 'TRANSACTIONAL_PARALLEL_SAVEPOINT';
+
+  constructor() {
+    super(
+      "Another savepoint is already open in this transaction. Savepoints form a stack on one connection, so parallel 'nested' calls or dataSource.transaction() calls would undo each other's work. Run them one after another, or use propagation 'requiresNew'.",
+    );
+  }
+}
+
+export class SingleConnectionError extends TransactionalError {
+  readonly code = 'TRANSACTIONAL_SINGLE_CONNECTION';
+
+  constructor(readonly databaseType: string) {
+    super(
+      `${databaseType} runs every transaction on one connection, so a new transaction cannot start while an enclosing one is still open on the same DataSource. Use propagation 'nested' (a savepoint) or 'required' instead of 'requiresNew', or start the work after the enclosing transaction ends.`,
+    );
+  }
+}
+
+export class IsolationLevelMismatchError extends TransactionalError {
+  readonly code = 'TRANSACTIONAL_ISOLATION_MISMATCH';
+
+  constructor(
+    readonly requested: string,
+    readonly active: string,
+  ) {
+    super(
+      `This call asks for ${requested} isolation but joins a transaction running at ${active}, and a running transaction cannot change its isolation level. Set ${requested} where the transaction starts, or use propagation 'requiresNew'.`,
+    );
+  }
+}
+
+export class InvalidOptionError extends TransactionalError {
+  readonly code = 'TRANSACTIONAL_INVALID_OPTION';
+
+  constructor(
+    readonly option: string,
+    readonly value: string,
+    readonly fix: string,
+  ) {
+    super(`Unknown ${option} '${value}'. ${fix}`);
+  }
+}
+
 export type AnyTransactionalError =
   | TransactionalNotEnabledError
   | UnknownDataSourceError
@@ -124,7 +200,14 @@ export type AnyTransactionalError =
   | TransactionBeginError
   | TransactionAlreadyFinishedError
   | TransactionOwnershipError
-  | UnfinishedSavepointError;
+  | UnfinishedSavepointError
+  | UnexpectedRollbackError
+  | TransactionRequiredError
+  | TransactionNotAllowedError
+  | ParallelSavepointError
+  | SingleConnectionError
+  | IsolationLevelMismatchError
+  | InvalidOptionError;
 
 export type TransactionalErrorCode = AnyTransactionalError['code'];
 

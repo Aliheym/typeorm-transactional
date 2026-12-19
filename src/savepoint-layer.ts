@@ -1,0 +1,38 @@
+import type { TransactionConnection } from './connection';
+import { markRollbackOnly, type RollbackOnly, type RollbackUnit } from './rollback-unit';
+import type { Savepoint } from './savepoint-stack';
+import { endEach, type Outcome, type Transaction } from './transaction';
+
+const openedOrUndefined = (savepoint: Promise<Savepoint>) =>
+  savepoint.then(
+    (opened) => opened,
+    () => undefined,
+  );
+
+export class SavepointLayer implements RollbackUnit {
+  private readonly savepoints = new Map<TransactionConnection, Promise<Savepoint>>();
+  rollbackOnly: RollbackOnly | undefined;
+
+  constructor(readonly transaction: Transaction) {}
+
+  markRollbackOnly(cause: unknown) {
+    markRollbackOnly(this, cause);
+  }
+
+  openOn(connection: TransactionConnection) {
+    const existing = this.savepoints.get(connection);
+    if (existing !== undefined) return existing;
+
+    const savepoint = connection.openLayerSavepoint(this);
+    this.savepoints.set(connection, savepoint);
+
+    return savepoint;
+  }
+
+  async end(outcome: Outcome) {
+    await endEach(this.savepoints, async ([connection, pending]) => {
+      const savepoint = await openedOrUndefined(pending);
+      if (savepoint) await connection.endLayerSavepoint(savepoint, outcome);
+    });
+  }
+}

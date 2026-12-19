@@ -3,7 +3,7 @@ import { describe, expect } from 'vitest';
 import { added, scenario } from './support/intent';
 import { useLedgers } from './support/ledger';
 import { expectToAbort, expectTransactionalError } from './support/outcomes';
-import { subject } from './support/subject';
+import { type Propagation, subject } from './support/subject';
 
 const { runInTransaction } = subject;
 
@@ -105,6 +105,20 @@ describe('enabling transactions on a DataSource', () => {
 
       await expectTransactionalError(outcome, 'UnfinishedSavepointError');
       expect(await ledger.committedLabels()).toEqual([]);
+    },
+  );
+
+  scenario(
+    'S07',
+    'a 0.x propagation spelling is rejected with the 1.0 spelling in the message',
+    added('§8'),
+    async () => {
+      const error = await expectTransactionalError(
+        runInTransaction(async () => undefined, { propagation: 'REQUIRES_NEW' as Propagation }),
+        'InvalidOptionError',
+      );
+
+      expect(error.message).toContain("'requiresNew'");
     },
   );
 });
