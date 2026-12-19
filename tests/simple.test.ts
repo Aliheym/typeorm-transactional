@@ -1,4 +1,4 @@
-import { DataSource } from 'typeorm';
+import { DataSource, EntityManager, Repository } from 'typeorm';
 import {
   addTransactionalDataSource,
   initializeTransactionalContext,
@@ -366,6 +366,39 @@ describe('Transactional', () => {
       } catch {}
 
       const user = await repo.findOneBy({ name });
+      expect(user).toBeNull();
+    });
+  });
+
+  describe('Entity manager without the deprecated connection property', () => {
+    const createManagerWithoutConnection = (source: DataSource): EntityManager => {
+      const manager = Object.create(source.createEntityManager());
+
+      Object.defineProperties(manager, {
+        dataSource: { value: source },
+        connection: {
+          get() {
+            throw new Error('EntityManager.connection was removed');
+          },
+        },
+      });
+
+      return manager;
+    };
+
+    it('should run repository calls in the current transaction', async () => {
+      const userRepository = new Repository(User, createManagerWithoutConnection(dataSource));
+      const name = 'John Doe';
+
+      await expect(
+        runInTransaction(async () => {
+          await userRepository.save(userRepository.create({ name, money: 0 }));
+
+          throw new Error('Rollback transaction');
+        }),
+      ).rejects.toThrow('Rollback transaction');
+
+      const user = await new UserRepository(dataSource).findUserByName(name);
       expect(user).toBeNull();
     });
   });
