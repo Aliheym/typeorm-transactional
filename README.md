@@ -348,7 +348,7 @@ If `@Transactional()` doesn't roll back your changes, or `runOnTransactionRollba
 
 The library makes repositories and the `DataSource` transaction-aware by patching their `manager` property, so it can only help with queries that go through that property at the time they run. These are the common setups where that doesn't happen ([#27](https://github.com/Aliheym/typeorm-transactional/issues/27), [#46](https://github.com/Aliheym/typeorm-transactional/issues/46)):
 
-**Injecting an `EntityManager`, or keeping `dataSource.manager` in a field.** `@InjectEntityManager()` in Nest.js, or code like `this.manager = dataSource.manager` in a constructor, gives you the default, non-transactional manager. Queries made through it never join the current transaction.
+**Injecting an `EntityManager`, or keeping `dataSource.manager` in a field.** `@InjectEntityManager()` in Nest.js, or code like `this.manager = dataSource.manager` in a constructor, gives you the default, non-transactional manager. Queries made through it never join the current transaction. This changes in `1.0`, where such a manager joins the current transaction too.
 
 ```typescript
 // ❌ Not part of the transaction
@@ -388,8 +388,10 @@ From `0.6`, the library logs a Node.js `DeprecationWarning` for behaviour that c
 | ---- | ---- | ---------- |
 | `TYPEORM_TRANSACTIONAL_DEP001` | The `cls-hooked` storage driver is used, including when you don't set `storageDriver` at all. `1.0` removes it. | Pass `{ storageDriver: StorageDriver.ASYNC_LOCAL_STORAGE }` or `{ storageDriver: StorageDriver.AUTO }` to `initializeTransactionalContext()`. |
 | `TYPEORM_TRANSACTIONAL_DEP002` | `Propagation.NESTED` is used. In `1.0` it will use a savepoint instead of a new transaction. | Use `Propagation.REQUIRES_NEW` to keep the current behaviour. |
+| `TYPEORM_TRANSACTIONAL_DEP003` | A transactional call that joined the current transaction (`REQUIRED`, `SUPPORTS` or `MANDATORY`) failed, the outer call caught the error, and the transaction committed anyway. In `1.0` the failure marks the transaction rollback-only, so it rolls back and the outer call rejects. | Rethrow the error so the transaction rolls back, or run the inner work that may fail with `Propagation.REQUIRES_NEW`. |
+| `TYPEORM_TRANSACTIONAL_DEP004` | A hook is registered with `runOnTransactionCommit`, `runOnTransactionRollback` or `runOnTransactionComplete`. Today hooks run after the transactional call has resolved, and async hooks aren't awaited. In `1.0` the call waits for its hooks before resolving, with an option to keep them in the background. | Nothing to change yet. If a hook is slow, or must not delay your response, plan to run it in the background in `1.0`. |
 
-Following the advice removes the warning. If you can't change the code yet, you can hide a warning by its code on Node.js `20.11` or later:
+For `DEP001` to `DEP003`, following the advice removes the warning. If you can't change the code yet, or for `DEP004`, you can hide a warning by its code on Node.js `20.11` or later:
 
 ```shell
 node --disable-warning=TYPEORM_TRANSACTIONAL_DEP001 dist/main.js
@@ -400,7 +402,7 @@ NODE_OPTIONS="--disable-warning=TYPEORM_TRANSACTIONAL_DEP002" npm start
 
 `--no-deprecation` hides them too, along with every other deprecation warning.
 
-`--disable-warning` doesn't stop `--throw-deprecation` from throwing. If you run with `--throw-deprecation`, follow the advice in the table instead.
+`--disable-warning` doesn't stop `--throw-deprecation` from throwing. If you run with `--throw-deprecation`, follow the advice in the table instead. With it, `DEP003` is thrown just before the commit, so the transaction rolls back and the outer call rejects, as it will in `1.0`, and `DEP004` is thrown by the `runOnTransaction*` call that registers the hook.
 
 ## API
 
