@@ -36,4 +36,16 @@ export const getCurrentTransactionId = async (
   return id ? Number.parseInt(id, 10) : null;
 };
 
+export const isUserCreatedInCurrentTransaction = async (
+  queryable: IQueryable,
+  name: string,
+): Promise<boolean> => {
+  const result = await queryable.query(
+    'SELECT xmin = pg_current_xact_id()::xid AS "createdInCurrentTransaction" FROM "users" WHERE name = $1',
+    [name],
+  );
+
+  return result[0]?.createdInCurrentTransaction === true;
+};
+
 export const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
