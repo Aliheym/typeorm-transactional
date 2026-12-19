@@ -2,7 +2,7 @@
   "compilerOptions": {
     "module": "commonjs",
     "moduleResolution": "node",
-    "lib": ["es5", "es6", "dom"],
+    "lib": ["ES2022"],
     "declaration": true,
     "noImplicitAny": true,
     "removeComments": false,
@@ -12,7 +12,7 @@
     "allowSyntheticDefaultImports": true,
     "emitDecoratorMetadata": true,
     "experimentalDecorators": true,
-    "target": "es5",
+    "target": "ES2022",
     "sourceMap": true,
     "outDir": "dist",
   },
