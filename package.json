@@ -23,9 +23,15 @@
     "url": "git+https://github.com/Aliheym/typeorm-transactional.git"
   },
   "author": {
-    "name": "Ohad David",
-    "email": "ohad.david@gmail.com"
+    "name": "Aliheym",
+    "url": "https://github.com/Aliheym"
   },
+  "contributors": [
+    {
+      "name": "Ohad David",
+      "email": "ohad.david@gmail.com"
+    }
+  ],
   "keywords": [
     "typescript",
     "typeorm",
