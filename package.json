@@ -39,7 +39,9 @@
     "build": "npm run clean && tsc -p tsconfig.json",
     "setup-test-db": "npm run teardown-test-db; docker compose -f tests/docker-compose.yaml up -d --wait",
     "teardown-test-db": "docker compose -f tests/docker-compose.yaml down --remove-orphans -v",
-    "test": "npm run setup-test-db && jest"
+    "test": "npm run setup-test-db && jest",
+    "test:semantics": "npm run setup-test-db && vitest run --config tests/semantics/vitest.config.mts",
+    "check:semantics": "tsc -p tests/semantics/tsconfig.json && prettier --check \"tests/semantics/**/*.{ts,mts}\""
   },
   "dependencies": {
     "@types/cls-hooked": "^4.3.3",
@@ -53,7 +55,8 @@
     "@nestjs/testing": "^11.2.14",
     "@nestjs/typeorm": "^11.0.3",
     "@types/jest": "^30.0.0",
-    "@types/node": "^18.19.130",
+    "@types/node": "^22.20.8",
+    "@types/pg": "^8.23.1",
     "@types/semver": "^7.5.0",
     "eslint": "^9.39.5",
     "eslint-config-prettier": "^10.2.0",
@@ -66,8 +69,10 @@
     "rxjs": "^7.5.6",
     "ts-jest": "^29.4.15",
     "typeorm": "^0.3.10",
+    "typeorm-transactional-0.6": "npm:typeorm-transactional@0.6.0",
     "typescript": "~5.9.3",
-    "typescript-eslint": "^8.76.0"
+    "typescript-eslint": "^8.76.0",
+    "vitest": "^5.1.2"
   },
   "peerDependencies": {
     "reflect-metadata": "^0.1.12 || ^0.2.0",

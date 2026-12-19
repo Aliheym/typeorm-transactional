@@ -2,7 +2,7 @@ name: main
 
 on:
   push:
-    branches: [main]
+    branches: [main, next]
   pull_request:
   release:
     types: [published]
@@ -31,6 +31,9 @@ jobs:
 
       - name: Lint
         run: npm run check
+
+      - name: Type-check and format the semantics matrix
+        run: npm run check:semantics
 
       - name: Build
         run: npm run build
@@ -113,10 +116,57 @@ jobs:
         env:
           TEST_STORAGE_DRIVER: ${{ matrix.storageDriver }}
 
+  semantics:
+    name: Semantics matrix / TypeORM ${{ matrix.typeorm }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        typeorm: ['0.3.10', '^0.3', '^1']
+
+    services:
+      postgres:
+        image: postgres:alpine
+        ports:
+          - 5435:5432
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 15
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24.x'
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Install TypeORM ${{ matrix.typeorm }}
+        if: matrix.typeorm != '0.3.10'
+        run: npm install --no-save "typeorm@${{ matrix.typeorm }}"
+
+      - name: Semantics matrix with AsyncLocalStorage
+        run: npx vitest run --config tests/semantics/vitest.config.mts
+        env:
+          TEST_STORAGE_DRIVER: ASYNC_LOCAL_STORAGE
+
+      - name: Semantics matrix with cls-hooked
+        run: npx vitest run --config tests/semantics/vitest.config.mts
+        env:
+          TEST_STORAGE_DRIVER: CLS_HOOKED
+
   ci-passed:
     name: CI passed
     if: always()
-    needs: [check, tests]
+    needs: [check, tests, semantics]
     runs-on: ubuntu-latest
     steps:
       - name: Fail if any required job failed or was cancelled
