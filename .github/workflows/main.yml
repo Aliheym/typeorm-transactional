@@ -35,6 +35,15 @@ jobs:
       - name: Build
         run: npm run build
 
+      - name: ESM import smoke test
+        run: |
+          npm pack --pack-destination "$RUNNER_TEMP"
+          mkdir "$RUNNER_TEMP/esm-app"
+          cd "$RUNNER_TEMP/esm-app"
+          npm init -y
+          npm install --prefer-offline --no-audit --no-fund "$RUNNER_TEMP"/typeorm-transactional-*.tgz typeorm@^0.3 reflect-metadata
+          node "$GITHUB_WORKSPACE/scripts/esm-import-smoke-test.mjs"
+
   tests:
     name: Node ${{ matrix.node }} / TypeORM ${{ matrix.typeorm }} / ${{ matrix.storageDriver }}
     runs-on: ubuntu-latest
