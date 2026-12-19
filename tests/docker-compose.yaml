@@ -1,7 +1,5 @@
-version: '3.9'
-
 services:
-  postgres-simple:
+  postgres:
     image: postgres:alpine
     ports:
       - '5435:5432'
@@ -10,22 +8,7 @@ services:
       POSTGRES_USER: postgres
       POSTGRES_DB: test
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready", "-d", "test", "-U", "postgres"]
-      interval: 1s
-      timeout: 5s
-      retries: 10
-      start_period: 3s
-
-  postgres-nest:
-    image: postgres:alpine
-    ports:
-      - '5436:5432'
-    environment:
-      POSTGRES_PASSWORD: postgres
-      POSTGRES_USER: postgres
-      POSTGRES_DB: test
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready", "-d", "test", "-U", "postgres"]
+      test: pg_isready -U postgres -d test
       interval: 1s
       timeout: 5s
       retries: 10

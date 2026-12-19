@@ -5,7 +5,8 @@ export default defineConfig({
     decorator: { legacy: true, emitDecoratorMetadata: true },
   },
   test: {
-    include: ['tests/semantics/**/*.test.ts'],
+    name: 'semantics',
+    include: ['**/*.test.ts'],
     testTimeout: 15_000,
     hookTimeout: 30_000,
   },

@@ -16,113 +16,78 @@ concurrency:
 
 jobs:
   check:
-    name: Lint and build
+    name: Lint, build and package
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
 
+      - uses: pnpm/action-setup@v6
+
       - uses: actions/setup-node@v7
         with:
           node-version: '24.x'
-          cache: npm
+          cache: pnpm
 
       - name: Install
-        run: npm ci
+        run: pnpm install --frozen-lockfile
 
-      - name: Lint
-        run: npm run check
-
-      - name: Type-check and format the semantics matrix
-        run: npm run check:semantics
+      - name: Lint, format and type-check
+        run: pnpm check
 
       - name: Build
-        run: npm run build
+        run: pnpm build
 
       - name: Pack
-        run: npm pack --pack-destination "$RUNNER_TEMP"
+        run: pnpm pack --pack-destination "$RUNNER_TEMP"
 
-      - name: ESM import smoke test
+      - name: Check the package exports and types
         run: |
-          mkdir "$RUNNER_TEMP/esm-app"
-          cd "$RUNNER_TEMP/esm-app"
+          pnpm publint --strict
+          pnpm attw "$RUNNER_TEMP"/typeorm-transactional-*.tgz
+
+      - name: Import the packed library from ESM and CommonJS
+        run: |
+          mkdir "$RUNNER_TEMP/consumer-app"
+          cp scripts/package-entry-smoke-test.mjs "$RUNNER_TEMP/consumer-app/"
+          cd "$RUNNER_TEMP/consumer-app"
           npm init -y
-          npm install --prefer-offline --no-audit --no-fund "$RUNNER_TEMP"/typeorm-transactional-*.tgz typeorm@^0.3 reflect-metadata
-          node "$GITHUB_WORKSPACE/scripts/esm-import-smoke-test.mjs"
+          npm install --no-audit --no-fund "$RUNNER_TEMP"/typeorm-transactional-*.tgz typeorm@^0.3
+          node package-entry-smoke-test.mjs
 
       - name: Check the TypeORM peer dependency range
         run: scripts/check-typeorm-peer-range.sh "$RUNNER_TEMP"/typeorm-transactional-*.tgz
 
   tests:
-    name: Node ${{ matrix.node }} / TypeORM ${{ matrix.typeorm }} / ${{ matrix.storageDriver }}
+    name: Unit tests / Node ${{ matrix.node }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        node: ['18.x', '20.x', '22.x', '24.x']
-        typeorm: ['0.3.10', '^0.3', '^1']
-        storageDriver: ['ASYNC_LOCAL_STORAGE', 'CLS_HOOKED']
-        exclude:
-          # TypeORM 1.x requires Node ^20.19 || ^22.13 || >=24.11.
-          - node: '18.x'
-            typeorm: '^1'
-
-    services:
-      postgres-simple:
-        image: postgres:alpine
-        ports:
-          - 5435:5432
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: test
-        options: >-
-          --health-cmd "pg_isready -U postgres -d test"
-          --health-interval 2s
-          --health-timeout 5s
-          --health-retries 15
-      postgres-nest:
-        image: postgres:alpine
-        ports:
-          - 5436:5432
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: test
-        options: >-
-          --health-cmd "pg_isready -U postgres -d test"
-          --health-interval 2s
-          --health-timeout 5s
-          --health-retries 15
-
+        node: ['22.x', '24.x', '26.x']
     steps:
       - uses: actions/checkout@v7
+
+      - uses: pnpm/action-setup@v6
 
       - uses: actions/setup-node@v7
         with:
           node-version: ${{ matrix.node }}
-          cache: npm
+          cache: pnpm
 
       - name: Install
-        run: npm ci
-
-      - name: Install TypeORM ${{ matrix.typeorm }}
-        run: npm install --no-save "typeorm@${{ matrix.typeorm }}"
-
-      - name: Show versions
-        run: node --version && (npm ls typeorm || true)
+        run: pnpm install --frozen-lockfile
 
       - name: Test
-        run: npx jest
-        env:
-          TEST_STORAGE_DRIVER: ${{ matrix.storageDriver }}
+        run: pnpm test
 
   semantics:
-    name: Semantics matrix / TypeORM ${{ matrix.typeorm }}
+    name: Semantics matrix / TypeORM ${{ matrix.typeorm }} / ${{ matrix.storageDriver }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         typeorm: ['0.3.10', '^0.3', '^1']
+        storageDriver: ['ASYNC_LOCAL_STORAGE', 'CLS_HOOKED']
 
     services:
       postgres:
@@ -141,27 +106,27 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - uses: pnpm/action-setup@v6
+
       - uses: actions/setup-node@v7
         with:
           node-version: '24.x'
-          cache: npm
+          cache: pnpm
 
       - name: Install
-        run: npm ci
+        run: pnpm install --frozen-lockfile
 
       - name: Install TypeORM ${{ matrix.typeorm }}
         if: matrix.typeorm != '0.3.10'
-        run: npm install --no-save "typeorm@${{ matrix.typeorm }}"
+        run: pnpm add --save-dev "typeorm@${{ matrix.typeorm }}"
 
-      - name: Semantics matrix with AsyncLocalStorage
-        run: npx vitest run --config tests/semantics/vitest.config.mts
-        env:
-          TEST_STORAGE_DRIVER: ASYNC_LOCAL_STORAGE
+      - name: Show versions
+        run: node --version && pnpm list typeorm
 
-      - name: Semantics matrix with cls-hooked
-        run: npx vitest run --config tests/semantics/vitest.config.mts
+      - name: Semantics matrix
+        run: pnpm vitest run --project semantics
         env:
-          TEST_STORAGE_DRIVER: CLS_HOOKED
+          TEST_STORAGE_DRIVER: ${{ matrix.storageDriver }}
 
   ci-passed:
     name: CI passed
@@ -184,6 +149,8 @@ jobs:
       id-token: write
     steps:
       - uses: actions/checkout@v7
+
+      - uses: pnpm/action-setup@v6
 
       - uses: actions/setup-node@v7
         with:
@@ -209,10 +176,10 @@ jobs:
           exit 1
 
       - name: Install
-        run: npm ci
+        run: pnpm install --frozen-lockfile
 
       - name: Build
-        run: npm run build
+        run: pnpm build
 
       - name: Choose dist-tag (pre-releases to next, older release lines to release-X.Y, the rest to latest)
         id: dist-tag

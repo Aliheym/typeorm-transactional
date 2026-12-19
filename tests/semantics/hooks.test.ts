@@ -1,8 +1,7 @@
 import { describe, expect } from 'vitest';
-
-import { useLedger } from './support/ledger';
 import { change, open, same, scenario } from './support/intent';
 import { captureProcessErrors, nextMacrotask } from './support/latch';
+import { useLedger } from './support/ledger';
 import { Abort, failWithDatabaseError, swallow } from './support/outcomes';
 import {
   Propagation,
@@ -35,6 +34,7 @@ describe('hooks of a single transaction', () => {
 
     await runInTransaction(async () => {
       await ledger.write('a');
+      // biome-ignore lint/nursery/noMisusedPromises: 0.6 runs async hooks without awaiting them
       runOnTransactionCommit(async () => {
         committedInHook = await ledger.isCommitted('a');
       });
@@ -69,6 +69,7 @@ describe('hooks of a single transaction', () => {
       const { events } = createRecorder();
 
       await runInTransaction(async () => {
+        // biome-ignore lint/nursery/noMisusedPromises: 0.6 runs async hooks without awaiting them
         runOnTransactionCommit(async () => {
           await nextMacrotask();
           await nextMacrotask();
@@ -168,6 +169,7 @@ describe('hooks of a single transaction', () => {
       let visibleInHook: boolean | undefined;
 
       await runInTransaction(async () => {
+        // biome-ignore lint/nursery/noMisusedPromises: 0.6 runs async hooks without awaiting them
         runOnTransactionCommit(async () => {
           await ledger.write('from hook');
           visibleInHook = await ledger.isCommitted('from hook');
@@ -213,6 +215,7 @@ describe('hook errors', () => {
 
       const unhandled = await captureProcessErrors('unhandledRejection', async () => {
         await runInTransaction(async () => {
+          // biome-ignore lint/nursery/noMisusedPromises: 0.6 runs async hooks without awaiting them
           runOnTransactionCommit(async () => {
             throw failure;
           });

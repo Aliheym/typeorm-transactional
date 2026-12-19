@@ -1,7 +1,6 @@
 import { describe, expect } from 'vitest';
-
-import { useLedger } from './support/ledger';
 import { change, same, scenario } from './support/intent';
+import { useLedger } from './support/ledger';
 import {
   expectToAbort,
   failWithDatabaseError,
