@@ -92,6 +92,15 @@ export const setEntityManagerByDataSourceName = (
   context.set(TYPEORM_DATA_SOURCE_NAME_PREFIX + name, entityManager);
 };
 
+const getDataSourceNameOfEntityManager = (
+  entityManager: EntityManager & { dataSource?: DataSource },
+) => {
+  const dataSource: DataSource & { [TYPEORM_DATA_SOURCE_NAME]?: DataSourceName } =
+    entityManager.dataSource ?? entityManager.connection;
+
+  return dataSource[TYPEORM_DATA_SOURCE_NAME] as DataSourceName;
+};
+
 const getEntityManagerInContext = (dataSourceName: DataSourceName) => {
   const context = getTransactionalContext();
   if (!context || !context.active) return null;
@@ -163,9 +172,7 @@ export const initializeTransactionalContext = (options?: Partial<TypeormTransact
       get() {
         return (
           getEntityManagerInContext(
-            this[TYPEORM_ENTITY_MANAGER_NAME].connection[
-              TYPEORM_DATA_SOURCE_NAME
-            ] as DataSourceName,
+            getDataSourceNameOfEntityManager(this[TYPEORM_ENTITY_MANAGER_NAME] as EntityManager),
           ) || this[TYPEORM_ENTITY_MANAGER_NAME]
         );
       },
