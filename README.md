@@ -9,6 +9,7 @@ See [Changelog](CHANGELOG.md)
 
 - [Typeorm Transactional](#typeorm-transactional)
   - [Compatibility](#compatibility)
+  - [Upgrading from 0.5 to 0.6](#upgrading-from-05-to-06)
   - [Installation](#installation)
   - [Initialization](#initialization)
   - [Usage](#usage)
@@ -19,6 +20,7 @@ See [Changelog](CHANGELOG.md)
   - [Hooks](#hooks)
   - [Unit Test Mocking](#unit-test-mocking)
   - [Troubleshooting: changes are not rolled back](#troubleshooting-changes-are-not-rolled-back)
+  - [Deprecation warnings](#deprecation-warnings)
   - [API](#api)
     - [Library Options](#library-options)
     - [Transaction Options](#transaction-options)
@@ -38,9 +40,18 @@ See [Changelog](CHANGELOG.md)
 | `0.6.x`               | `0.3.10+` and `1.x` | `18+`                       |
 | `0.5.x`               | `0.3.x`             | `12+` (tested on `18`–`24`) |
 
-TypeORM `1.x` has its own Node.js requirement (`^20.19 || ^22.13 || >=24.11`).
+TypeORM `1.x` has its own Node.js requirement (`^20.19 || ^22.13 || >=24.11`). With Nest.js, TypeORM `1.x` is tested with `@nestjs/typeorm` `11`; `@nestjs/typeorm` `9` fails with it.
 
 From `0.6`, the peer dependency range matches what is tested: npm refuses to install it next to TypeORM `0.2.x` or `0.3.0`–`0.3.9`. Upgrade TypeORM first, or stay on `0.5.x`.
+
+## Upgrading from 0.5 to 0.6
+
+`0.6` is a bridge release towards `1.0`. Your code doesn't need to change, but check these before upgrading:
+
+- **Node.js 18 or later.** The library is now compiled for ES2022 and doesn't run on older versions.
+- **TypeORM `0.3.10` or later, or `1.x`.** See [Compatibility](#compatibility).
+- **New deprecation warnings.** If you never set `storageDriver`, you now get `TYPEORM_TRANSACTIONAL_DEP001` once at startup, and code that uses `Propagation.NESTED` gets `TYPEORM_TRANSACTIONAL_DEP002`. Behaviour doesn't change. If you run Node.js or your tests with `--throw-deprecation`, these warnings throw. See [Deprecation warnings](#deprecation-warnings).
+- **`instanceof TransactionalError` now works.** Before `0.6`, errors thrown by the library (for example by `MANDATORY` or `NEVER` propagation) failed `instanceof TransactionalError`. If you worked around that by checking `error.name` or the message, the workaround still works.
 
 ## Installation
 
@@ -269,7 +280,9 @@ The following propagation options can be specified:
 - `REQUIRES_NEW` - Create a new transaction, and suspend the current transaction if one exists.
 - `SUPPORTS` - Support a current transaction, execute non-transactionally if none exists.
 
-> ⚠️ **`NESTED` does not use savepoints.** In `0.5.x`, `NESTED` always opens a new, independent transaction on a separate connection, just like `REQUIRES_NEW`. The inner transaction commits on its own, so if the outer transaction rolls back afterwards, the inner changes stay in the database ([#54](https://github.com/Aliheym/typeorm-transactional/issues/54)). If you need the inner work to be undone together with the outer transaction, use `REQUIRED` instead.
+> ⚠️ **`NESTED` does not use savepoints.** In `0.5.x` and `0.6.x`, `NESTED` always opens a new, independent transaction on a separate connection, just like `REQUIRES_NEW`. The inner transaction commits on its own, so if the outer transaction rolls back afterwards, the inner changes stay in the database ([#54](https://github.com/Aliheym/typeorm-transactional/issues/54)). If you need the inner work to be undone together with the outer transaction, use `REQUIRED` instead.
+>
+> In `1.0`, `NESTED` will use a savepoint inside the current transaction. From `0.6`, using `NESTED` logs the `TYPEORM_TRANSACTIONAL_DEP002` [deprecation warning](#deprecation-warnings). To keep today's behaviour, use `REQUIRES_NEW`.
 
 ## Isolation Levels
 
@@ -367,6 +380,28 @@ async createPost(message: string) {
 
 **Not awaiting queries.** A query that isn't awaited can run after the transaction has already finished, and then runs outside it. Await every query inside a transactional method.
 
+## Deprecation warnings
+
+From `0.6`, the library logs a Node.js `DeprecationWarning` for behaviour that changes in `1.0`. Each warning is logged once per process.
+
+| Code | When | What to do |
+| ---- | ---- | ---------- |
+| `TYPEORM_TRANSACTIONAL_DEP001` | The `cls-hooked` storage driver is used, including when you don't set `storageDriver` at all. `1.0` removes it. | Pass `{ storageDriver: StorageDriver.ASYNC_LOCAL_STORAGE }` or `{ storageDriver: StorageDriver.AUTO }` to `initializeTransactionalContext()`. |
+| `TYPEORM_TRANSACTIONAL_DEP002` | `Propagation.NESTED` is used. In `1.0` it will use a savepoint instead of a new transaction. | Use `Propagation.REQUIRES_NEW` to keep the current behaviour. |
+
+Following the advice removes the warning. If you can't change the code yet, you can hide a warning by its code on Node.js `20.11` or later:
+
+```shell
+node --disable-warning=TYPEORM_TRANSACTIONAL_DEP001 dist/main.js
+
+# or
+NODE_OPTIONS="--disable-warning=TYPEORM_TRANSACTIONAL_DEP002" npm start
+```
+
+`--no-deprecation` hides them too, along with every other deprecation warning.
+
+`--disable-warning` doesn't stop `--throw-deprecation` from throwing. If you run with `--throw-deprecation`, follow the advice in the table instead.
+
 ## API
 
 ### Library Options
@@ -404,7 +439,7 @@ The possible variants:
 - `CLS_HOOKED` - Utilizes the `cls-hooked` package to provide context storage, supporting both legacy Node.js versions with AsyncWrap for versions below 8.2.1, and using `async_hooks` for later versions.
 - `ASYNC_LOCAL_STORAGE` - Uses the built-in `AsyncLocalStorage` feature, available from Node.js version 16 onwards,
 
-> ⚠️ **WARNING:** If you don't set `storageDriver`, the library uses `CLS_HOOKED` for backward compatibility. We recommend `AUTO`, which uses `AsyncLocalStorage` on Node.js 16 and above. The default will change to `AUTO` in a future release.
+> ⚠️ **WARNING:** If you don't set `storageDriver`, the library uses `CLS_HOOKED` for backward compatibility. We recommend `AUTO`, which uses `AsyncLocalStorage` on Node.js 16 and above. `CLS_HOOKED` is deprecated and will be removed in `1.0`; from `0.6`, using it logs the `TYPEORM_TRANSACTIONAL_DEP001` [deprecation warning](#deprecation-warnings).
 
 ```typescript
 import { StorageDriver } from 'typeorm-transactional'
