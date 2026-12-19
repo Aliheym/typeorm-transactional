@@ -161,27 +161,55 @@ jobs:
         env:
           TEST_STORAGE_DRIVER: ${{ matrix.storageDriver }}
 
-  # Unchanged apart from action versions and the trigger check. Moving this to
-  # npm trusted publishing is a separate change.
+  # Publishes through npm trusted publishing (OIDC), no npm token involved.
+  # The trusted publisher on npmjs.com only allows `npm stage publish`, so a
+  # tag push stages the version, and it goes live only after a maintainer
+  # approves it with 2FA (`npm stage approve <stage-id>` or the "Staged
+  # Packages" tab on npmjs.com).
   publish:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     needs: [check, tests]
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # OIDC token for npm trusted publishing and provenance
     steps:
       - uses: actions/checkout@v7
 
+      # Node 24 ships npm 11.15+, which staged publishing needs.
       - uses: actions/setup-node@v7
         with:
-          node-version: '12.x'
+          node-version: '24.x'
           registry-url: 'https://registry.npmjs.org'
 
+      - name: Check npm version
+        run: |
+          npm --version
+          node -e "const [a,b]=process.argv[1].split('.').map(Number); if (a<11||(a===11&&b<15)) { console.error('npm >= 11.15.0 is required for npm stage publish'); process.exit(1) }" "$(npm --version)"
+
+      - name: Check tag matches package.json
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          if [ "${GITHUB_REF_NAME}" != "v${version}" ]; then
+            echo "Tag ${GITHUB_REF_NAME} does not match package.json version ${version}"
+            exit 1
+          fi
+
       - name: Install
-        run: npm install
+        run: npm ci
 
       - name: Build
         run: npm run build
 
-      - name: Publish
-        run: npm publish
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NODE_AUTH_TOKEN }}
+      # The dist-tag is fixed when a version is staged and can't be changed
+      # afterwards, and this trusted publisher can't run `npm dist-tag`.
+      # Pre-releases (1.0.0-beta.1) go to `next`, everything else to `latest`.
+      - name: Stage publish
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          case "$version" in
+            *-*) tag=next ;;
+            *) tag=latest ;;
+          esac
+          echo "Staging typeorm-transactional@${version} with dist-tag ${tag}"
+          npm stage publish --provenance --tag "$tag"
