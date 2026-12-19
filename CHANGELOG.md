@@ -21,3 +21,14 @@
 - Feature: add [Async Local Storage](https://nodejs.org/api/async_hooks.html#class-asynclocalstorage) support ([#39](https://github.com/Aliheym/typeorm-transactional/pull/39)).
 - Refactor: remove unnecessary patch ([#29](https://github.com/Aliheym/typeorm-transactional/pull/29)).
 - Refactor: improve the tests for all use cases.
+
+# 0.5.1
+
+- Fix: with the `ASYNC_LOCAL_STORAGE` driver (which `AUTO` selects on Node 16+), overlapping work inside one transaction, such as concurrent `REQUIRES_NEW` calls or a sibling running while a `NOT_SUPPORTED` call is in flight, could run outside the transaction ([#63](https://github.com/Aliheym/typeorm-transactional/issues/63)). Thanks [@jasonbarry](https://github.com/jasonbarry) for the fix in [#64](https://github.com/Aliheym/typeorm-transactional/pull/64).
+  - With `ASYNC_LOCAL_STORAGE`, calling `set()` on the transactional context outside a transaction now throws, as it already did with `CLS_HOOKED`. Before, the value was silently dropped.
+- Fix: the "No data sources defined" error now names `addTransactionalDataSource()` instead of the non-existent `addTransactionalDataSources()`. Thanks [@trulex](https://github.com/trulex) for [#52](https://github.com/Aliheym/typeorm-transactional/pull/52).
+- Chore: fix a typo in the `StorageDriver.ASYNC_LOCAL_STORAGE` doc comment. Thanks [@robinkim93](https://github.com/robinkim93) for [#58](https://github.com/Aliheym/typeorm-transactional/pull/58).
+- Chore: run CI on pushes and pull requests across Node 18, 20, 22 and 24, TypeORM 0.3.10 and the latest 0.3.x, and both storage drivers ([#65](https://github.com/Aliheym/typeorm-transactional/pull/65), [#68](https://github.com/Aliheym/typeorm-transactional/pull/68)).
+- Chore: publish to npm through trusted publishing with provenance, triggered by a GitHub release ([#66](https://github.com/Aliheym/typeorm-transactional/pull/66), [#67](https://github.com/Aliheym/typeorm-transactional/pull/67)).
+- Chore: fix a flaky transaction-count test and run the overlapping-transaction tests alongside the other database tests ([#69](https://github.com/Aliheym/typeorm-transactional/pull/69), [#70](https://github.com/Aliheym/typeorm-transactional/pull/70)).
+- Chore: update the README: compatibility, common reasons a transaction doesn't roll back, and how `NESTED` currently behaves ([#71](https://github.com/Aliheym/typeorm-transactional/pull/71)).
