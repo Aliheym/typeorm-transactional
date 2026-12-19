@@ -213,7 +213,17 @@ jobs:
       - name: Build
         run: npm run build
 
-      - name: Stage publish (pre-releases to next, others to latest)
+      - name: Choose dist-tag (pre-releases to next, older release lines to release-X.Y, the rest to latest)
+        id: dist-tag
         env:
-          DIST_TAG: ${{ contains(steps.package.outputs.version, '-') && 'next' || 'latest' }}
+          PACKAGE_VERSION: ${{ steps.package.outputs.version }}
+        run: |
+          CURRENT_LATEST="$(npm view typeorm-transactional dist-tags.latest)"
+          DIST_TAG="$(node scripts/npm-dist-tag.js "$PACKAGE_VERSION" "$CURRENT_LATEST")"
+          echo "Publishing $PACKAGE_VERSION as $DIST_TAG (latest is $CURRENT_LATEST)"
+          echo "tag=$DIST_TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Stage publish
+        env:
+          DIST_TAG: ${{ steps.dist-tag.outputs.tag }}
         run: npm stage publish --provenance --tag "$DIST_TAG"
