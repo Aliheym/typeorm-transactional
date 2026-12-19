@@ -2,7 +2,9 @@ import { describe, expect } from 'vitest';
 import { same, scenario } from './support/intent';
 import { useLedger } from './support/ledger';
 import { Abort } from './support/outcomes';
-import { Propagation, Transactional } from './support/subject';
+import { subject } from './support/subject';
+
+const { Transactional } = subject;
 
 const ledger = useLedger();
 
@@ -21,7 +23,7 @@ class Accounts {
     throw new Abort();
   }
 
-  @Transactional({ propagation: Propagation.REQUIRES_NEW })
+  @Transactional({ propagation: 'requiresNew' })
   async openIndependently(name: string) {
     await ledger.write(`${this.prefix}:${name}`);
   }

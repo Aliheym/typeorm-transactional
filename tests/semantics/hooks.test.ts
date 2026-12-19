@@ -1,15 +1,12 @@
 import { describe, expect } from 'vitest';
-import { change, open, same, scenario } from './support/intent';
+
+import { added, change, open, same, scenario } from './support/intent';
 import { captureProcessErrors, nextMacrotask } from './support/latch';
 import { useLedger } from './support/ledger';
-import { Abort, failWithDatabaseError, swallow } from './support/outcomes';
-import {
-  Propagation,
-  runInTransaction,
-  runOnTransactionCommit,
-  runOnTransactionComplete,
-  runOnTransactionRollback,
-} from './support/subject';
+import { Abort, expectUnexpectedRollback, runWith, swallow } from './support/outcomes';
+import { byVersion, forVersion, subject } from './support/subject';
+
+const { runInTransaction, beforeCommit, afterCommit, afterRollback, afterCompletion } = subject;
 
 const ledger = useLedger();
 
@@ -19,9 +16,9 @@ const createRecorder = () => {
     events.push(event);
   };
   const registerAll = (scope: string) => {
-    runOnTransactionCommit(record(`${scope}:commit`));
-    runOnTransactionRollback(record(`${scope}:rollback`));
-    runOnTransactionComplete(record(`${scope}:complete`));
+    afterCommit(record(`${scope}:commit`));
+    afterRollback(record(`${scope}:rollback`));
+    afterCompletion(record(`${scope}:complete`));
   };
   return { events, record, registerAll };
 };
@@ -34,8 +31,7 @@ describe('hooks of a single transaction', () => {
 
     await runInTransaction(async () => {
       await ledger.write('a');
-      // biome-ignore lint/nursery/noMisusedPromises: 0.6 runs async hooks without awaiting them
-      runOnTransactionCommit(async () => {
+      afterCommit(async () => {
         committedInHook = await ledger.isCommitted('a');
       });
     });
@@ -45,32 +41,39 @@ describe('hooks of a single transaction', () => {
 
   scenario(
     'H02',
-    'hooks run after the call has resolved and the caller has moved on',
-    change('§7', 'after-hooks are awaited before the outermost call resolves'),
+    'when hooks run relative to the call resolving',
+    change('§7', '0.6 runs them after the caller has moved on; 1.0 awaits them before resolving'),
     async () => {
       const { events, record } = createRecorder();
 
       await runInTransaction(async () => {
-        runOnTransactionCommit(record('commit'));
-        runOnTransactionComplete(record('complete'));
+        afterCommit(record('commit'));
+        afterCompletion(record('complete'));
       });
       events.push('resolved');
       await hooksDrained();
 
-      expect(events).toEqual(['resolved', 'commit', 'complete']);
+      expect(events).toEqual(
+        byVersion({
+          '0.6': ['resolved', 'commit', 'complete'],
+          '1.0': ['commit', 'complete', 'resolved'],
+        }),
+      );
     },
   );
 
   scenario(
     'H03',
-    'an async hook is not awaited: the call resolves before its work finishes',
-    change('§7', 'awaited by default; per-hook background option keeps the old timing'),
+    'an async commit hook that takes a while',
+    change(
+      '§7',
+      '0.6 does not await it; 1.0 awaits it (afterCommit(fn, { background: true }) keeps the old timing)',
+    ),
     async () => {
       const { events } = createRecorder();
 
       await runInTransaction(async () => {
-        // biome-ignore lint/nursery/noMisusedPromises: 0.6 runs async hooks without awaiting them
-        runOnTransactionCommit(async () => {
+        afterCommit(async () => {
           await nextMacrotask();
           await nextMacrotask();
           events.push('hook finished');
@@ -81,7 +84,12 @@ describe('hooks of a single transaction', () => {
       events.push('hooks drained');
       await expect.poll(() => events.length).toBe(3);
 
-      expect(events).toEqual(['resolved', 'hooks drained', 'hook finished']);
+      expect(events).toEqual(
+        byVersion({
+          '0.6': ['resolved', 'hooks drained', 'hook finished'],
+          '1.0': ['hook finished', 'resolved', 'hooks drained'],
+        }),
+      );
     },
   );
 
@@ -93,9 +101,9 @@ describe('hooks of a single transaction', () => {
       const events: unknown[] = [];
 
       await runInTransaction(async () => {
-        runOnTransactionComplete((error) => events.push(['complete', error]));
-        runOnTransactionRollback(() => events.push('rollback'));
-        runOnTransactionCommit(() => events.push('commit'));
+        afterCompletion((error) => events.push(['complete', error]));
+        afterRollback(() => events.push('rollback'));
+        afterCommit(() => events.push('commit'));
       });
       await hooksDrained();
 
@@ -113,9 +121,9 @@ describe('hooks of a single transaction', () => {
 
       await swallow(
         runInTransaction(async () => {
-          runOnTransactionComplete((error) => events.push(['complete', error]));
-          runOnTransactionCommit(() => events.push('commit'));
-          runOnTransactionRollback((error) => events.push(['rollback', error]));
+          afterCompletion((error) => events.push(['complete', error]));
+          afterCommit(() => events.push('commit'));
+          afterRollback((error) => events.push(['rollback', error]));
           throw failure;
         }),
       );
@@ -132,9 +140,9 @@ describe('hooks of a single transaction', () => {
     const { events, record } = createRecorder();
 
     await runInTransaction(async () => {
-      runOnTransactionCommit(record('first'));
-      runOnTransactionCommit(record('second'));
-      runOnTransactionCommit(record('third'));
+      afterCommit(record('first'));
+      afterCommit(record('second'));
+      afterCommit(record('third'));
     });
     await hooksDrained();
 
@@ -145,7 +153,7 @@ describe('hooks of a single transaction', () => {
     const { events, record } = createRecorder();
 
     await runInTransaction(async () => {
-      runOnTransactionCommit(record('commit'));
+      afterCommit(record('commit'));
     });
     await hooksDrained();
 
@@ -157,7 +165,7 @@ describe('hooks of a single transaction', () => {
     'registering a hook outside any transaction throws synchronously',
     same,
     async () => {
-      expect(() => runOnTransactionCommit(() => undefined)).toThrow(/No hook manager found/);
+      expect(() => afterCommit(() => undefined)).toThrow();
     },
   );
 
@@ -169,8 +177,7 @@ describe('hooks of a single transaction', () => {
       let visibleInHook: boolean | undefined;
 
       await runInTransaction(async () => {
-        // biome-ignore lint/nursery/noMisusedPromises: 0.6 runs async hooks without awaiting them
-        runOnTransactionCommit(async () => {
+        afterCommit(async () => {
           await ledger.write('from hook');
           visibleInHook = await ledger.isCommitted('from hook');
         });
@@ -180,20 +187,69 @@ describe('hooks of a single transaction', () => {
       await expect.poll(() => visibleInHook).toBe(true);
     },
   );
+
+  scenario(
+    'H10',
+    'beforeCommit runs inside the transaction; a throw rolls back and rejects',
+    added('§7'),
+    async () => {
+      const failure = new Abort();
+      const { events, registerAll } = createRecorder();
+
+      const committed = runInTransaction(async () => {
+        beforeCommit(() => ledger.write('before commit'));
+      });
+      const failed = runInTransaction(async () => {
+        registerAll('failed');
+        await ledger.write('failed');
+        beforeCommit(() => {
+          throw failure;
+        });
+      });
+
+      await Promise.all([
+        expect(committed).resolves.toBeUndefined(),
+        expect(failed).rejects.toBe(failure),
+      ]);
+      expect(events).toEqual(['failed:rollback', 'failed:complete']);
+      expect(await ledger.committedLabels()).toEqual(['before commit']);
+    },
+  );
+
+  scenario('H11', 'a background commit hook is not awaited', added('§7'), async () => {
+    const { events } = createRecorder();
+
+    await runInTransaction(async () => {
+      afterCommit(
+        async () => {
+          await nextMacrotask();
+          events.push('background hook finished');
+        },
+        { background: true },
+      );
+    });
+    events.push('resolved');
+    await expect.poll(() => events.length).toBe(2);
+
+    expect(events).toEqual(['resolved', 'background hook finished']);
+  });
 });
 
 describe('hook errors', () => {
   scenario(
-    'H10',
-    'a throwing commit hook surfaces as an uncaught exception; the call has already resolved',
-    change('§7', 'the error goes to onHookError (default: log); the call is unaffected'),
+    'H12',
+    'a commit hook throws synchronously',
+    change(
+      '§7',
+      '0.6 raises an uncaught exception after the call resolved; 1.0 passes it to onHookError and resolves',
+    ),
     async () => {
       const failure = new Abort();
       let outcome: unknown;
 
       const uncaught = await captureProcessErrors('uncaughtException', async () => {
         outcome = await runInTransaction(async () => {
-          runOnTransactionCommit(() => {
+          afterCommit(() => {
             throw failure;
           });
           return 'done';
@@ -202,21 +258,20 @@ describe('hook errors', () => {
       });
 
       expect(outcome).toBe('done');
-      expect(uncaught).toEqual([failure]);
+      expect(uncaught).toEqual(byVersion({ '0.6': [failure], '1.0': [] }));
     },
   );
 
   scenario(
-    'H11',
-    'a rejecting async commit hook surfaces as an unhandled rejection',
-    change('§7', 'the error goes to onHookError (default: log); the call is unaffected'),
+    'H13',
+    'an async commit hook rejects',
+    change('§7', '0.6 raises an unhandled rejection; 1.0 passes it to onHookError'),
     async () => {
       const failure = new Abort();
 
       const unhandled = await captureProcessErrors('unhandledRejection', async () => {
         await runInTransaction(async () => {
-          // biome-ignore lint/nursery/noMisusedPromises: 0.6 runs async hooks without awaiting them
-          runOnTransactionCommit(async () => {
+          afterCommit(async () => {
             throw failure;
           });
         });
@@ -224,43 +279,43 @@ describe('hook errors', () => {
         await hooksDrained();
       });
 
-      expect(unhandled).toEqual([failure]);
+      expect(unhandled).toEqual(byVersion({ '0.6': [failure], '1.0': [] }));
     },
   );
 
   scenario(
-    'H12',
-    'a throwing commit hook stops the hooks registered after it',
-    change('§7', 'every hook runs; each error goes to onHookError'),
+    'H14',
+    'hooks registered after a throwing commit hook',
+    change('§7', '0.6 skips them; 1.0 runs every hook'),
     async () => {
       const { events, record } = createRecorder();
 
       await captureProcessErrors('uncaughtException', async () => {
         await runInTransaction(async () => {
-          runOnTransactionCommit(() => {
+          afterCommit(() => {
             throw new Abort();
           });
-          runOnTransactionCommit(record('second commit hook'));
-          runOnTransactionComplete(record('complete'));
+          afterCommit(record('second commit hook'));
+          afterCompletion(record('complete'));
         });
         await hooksDrained();
       });
 
-      expect(events).toEqual([]);
+      expect(events).toEqual(byVersion({ '0.6': [], '1.0': ['second commit hook', 'complete'] }));
     },
   );
 });
 
 describe('hooks across propagation', () => {
   scenario(
-    'H13',
+    'H15',
     'hooks registered by a REQUIRED inner call run with the outer transaction',
     same,
     async () => {
       const { events, record, registerAll } = createRecorder();
 
       await runInTransaction(async () => {
-        runOnTransactionCommit(record('outer:commit'));
+        afterCommit(record('outer:commit'));
         await runInTransaction(async () => registerAll('inner'));
         events.push('inner returned');
       });
@@ -271,34 +326,37 @@ describe('hooks across propagation', () => {
   );
 
   scenario(
-    'H14',
-    "a REQUIRES_NEW inner call's hooks run after its own commit, while the outer is still open",
-    change('§7', 'run after the outermost call has finished and released every connection'),
+    'H16',
+    "when a REQUIRES_NEW inner call's hooks run",
+    change(
+      '§7',
+      '0.6 runs them at the inner commit, while the outer is still open; 1.0 after the outermost call has finished (parked proposal 4 would keep 0.6 timing)',
+    ),
     async () => {
       const { events, registerAll } = createRecorder();
 
       await runInTransaction(async () => {
         registerAll('outer');
-        await runInTransaction(async () => registerAll('inner'), {
-          propagation: Propagation.REQUIRES_NEW,
-        });
+        await runWith('requiresNew', async () => registerAll('inner'));
         await hooksDrained();
         events.push('outer still running');
       });
       await hooksDrained();
 
-      expect(events).toEqual([
-        'inner:commit',
-        'inner:complete',
-        'outer still running',
-        'outer:commit',
-        'outer:complete',
-      ]);
+      const innerHooks = ['inner:commit', 'inner:complete'];
+      const outerHooks = ['outer:commit', 'outer:complete'];
+      await forVersion({
+        '0.6': () => expect(events).toEqual([...innerHooks, 'outer still running', ...outerHooks]),
+        '1.0': () => {
+          expect(events[0]).toBe('outer still running');
+          expect(events.slice(1).sort()).toEqual([...innerHooks, ...outerHooks].sort());
+        },
+      });
     },
   );
 
   scenario(
-    'H15',
+    'H17',
     'a REQUIRES_NEW inner commit hook runs even when the outer later rolls back',
     same,
     async () => {
@@ -307,9 +365,7 @@ describe('hooks across propagation', () => {
       await swallow(
         runInTransaction(async () => {
           registerAll('outer');
-          await runInTransaction(async () => registerAll('inner'), {
-            propagation: Propagation.REQUIRES_NEW,
-          });
+          await runWith('requiresNew', async () => registerAll('inner'));
           throw new Abort();
         }),
       );
@@ -322,31 +378,34 @@ describe('hooks across propagation', () => {
   );
 
   scenario(
-    'H16',
-    "a NESTED inner call's commit hook runs even when the outer later rolls back",
+    'H18',
+    "a NESTED inner call's hooks when the outer later rolls back",
     change(
       '§6/§7',
-      'the savepoint rolls back with the outer: the inner afterRollback runs instead',
+      '0.6 runs its commit hook (committed on its own); 1.0 rolls the savepoint back with the outer and runs its rollback hook',
     ),
     async () => {
       const { events, registerAll } = createRecorder();
 
       await swallow(
         runInTransaction(async () => {
-          await runInTransaction(async () => registerAll('inner'), {
-            propagation: Propagation.NESTED,
-          });
+          await runWith('nested', async () => registerAll('inner'));
           throw new Abort();
         }),
       );
       await hooksDrained();
 
-      expect(events).toEqual(['inner:commit', 'inner:complete']);
+      expect(events).toEqual(
+        byVersion({
+          '0.6': ['inner:commit', 'inner:complete'],
+          '1.0': ['inner:rollback', 'inner:complete'],
+        }),
+      );
     },
   );
 
   scenario(
-    'H17',
+    'H19',
     "a failed NESTED inner call runs its rollback hook; the outer's commit hook runs too",
     same,
     async () => {
@@ -355,13 +414,10 @@ describe('hooks across propagation', () => {
       await runInTransaction(async () => {
         registerAll('outer');
         await swallow(
-          runInTransaction(
-            async () => {
-              registerAll('inner');
-              throw new Abort();
-            },
-            { propagation: Propagation.NESTED },
-          ),
+          runWith('nested', async () => {
+            registerAll('inner');
+            throw new Abort();
+          }),
         );
       });
       await hooksDrained();
@@ -376,55 +432,80 @@ describe('hooks across propagation', () => {
   );
 
   scenario(
-    'H18',
-    "a failed REQUIRED inner call whose error is caught: its commit hook runs with the outer's",
-    change('§6', 'rollback-only: rollback hooks run and the outer call rejects'),
+    'H20',
+    "a failed REQUIRED inner call's hooks when the outer catches the error",
+    change(
+      '§6',
+      '0.6 runs its commit hook with the outer commit; 1.0 marks rollback-only, runs rollback hooks and rejects',
+    ),
     async () => {
       const { events, registerAll } = createRecorder();
+      const inner = new Abort();
 
-      await runInTransaction(async () => {
+      const outcome = runInTransaction(async () => {
         await swallow(
           runInTransaction(async () => {
             registerAll('inner');
-            throw new Abort();
+            throw inner;
           }),
         );
       });
+
+      await forVersion({
+        '0.6': () => expect(outcome).resolves.toBeUndefined(),
+        '1.0': () => expectUnexpectedRollback(outcome, inner),
+      });
       await hooksDrained();
 
-      expect(events).toEqual(['inner:commit', 'inner:complete']);
+      expect(events).toEqual(
+        byVersion({
+          '0.6': ['inner:commit', 'inner:complete'],
+          '1.0': ['inner:rollback', 'inner:complete'],
+        }),
+      );
     },
   );
 
   scenario(
-    'H19',
-    'commit hooks run after Postgres silently rolled back an aborted transaction',
-    change('§6', 'rollback-only: rollback hooks run and the outer call rejects'),
+    'H21',
+    'hooks after Postgres silently rolled back an aborted transaction',
+    change(
+      '§6',
+      '0.6 runs commit hooks though nothing was committed; 1.0 runs rollback hooks and rejects with UnexpectedRollbackError',
+    ),
     async () => {
       const { events, registerAll } = createRecorder();
 
-      await runInTransaction(async () => {
+      const outcome = runInTransaction(async () => {
         registerAll('outer');
         await ledger.write('outer');
-        await swallow(runInTransaction(() => failWithDatabaseError(ledger)));
+        await swallow(runInTransaction(() => ledger.failWithDatabaseError()));
+      });
+
+      await forVersion({
+        '0.6': () => expect(outcome).resolves.toBeUndefined(),
+        '1.0': () => expectUnexpectedRollback(outcome),
       });
       await hooksDrained();
 
-      expect(events).toEqual(['outer:commit', 'outer:complete']);
+      expect(events).toEqual(
+        byVersion({
+          '0.6': ['outer:commit', 'outer:complete'],
+          '1.0': ['outer:rollback', 'outer:complete'],
+        }),
+      );
       expect(await ledger.committedLabels()).toEqual([]);
     },
   );
 
   scenario(
-    'H20',
+    'H22',
     'SUPPORTS without a transaction still runs commit hooks on success',
-    open('do hooks registered in a non-transactional scope run, throw, or run immediately?'),
+    open('hooks in a scope without a transaction (parked proposal 8: any scope collects hooks)'),
     async () => {
       const { events, registerAll } = createRecorder();
 
-      await runInTransaction(async () => registerAll('supports'), {
-        propagation: Propagation.SUPPORTS,
-      });
+      await runWith('supports', async () => registerAll('supports'));
       await hooksDrained();
 
       expect(events).toEqual(['supports:commit', 'supports:complete']);
@@ -432,19 +513,15 @@ describe('hooks across propagation', () => {
   );
 
   scenario(
-    'H21',
+    'H23',
     'NOT_SUPPORTED inside a transaction runs its own hooks when it returns, before the outer commits',
-    open(
-      'do hooks in a suspended scope attach to the outer transaction or to the suspended scope?',
-    ),
+    open('hooks in a suspended scope (parked proposal 8)'),
     async () => {
       const { events, registerAll } = createRecorder();
 
       await runInTransaction(async () => {
         registerAll('outer');
-        await runInTransaction(async () => registerAll('suspended'), {
-          propagation: Propagation.NOT_SUPPORTED,
-        });
+        await runWith('notSupported', async () => registerAll('suspended'));
         await hooksDrained();
         events.push('outer still running');
       });

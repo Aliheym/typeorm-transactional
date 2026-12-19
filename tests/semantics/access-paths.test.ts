@@ -1,10 +1,15 @@
 import { describe, expect } from 'vitest';
-import { change, open, same, scenario } from './support/intent';
+
+import { change, same, scenario } from './support/intent';
 import { useLedgers } from './support/ledger';
-import { Abort, expectToAbort, swallow } from './support/outcomes';
-import { runInTransaction } from './support/subject';
+import { Abort, expectToAbort, expectTransactionalError, swallow } from './support/outcomes';
+import { byVersion, forVersion, subject } from './support/subject';
+
+const { runInTransaction } = subject;
 
 const { default: ledger, second } = useLedgers('default', 'second');
+
+const joinsOnlyIn10 = byVersion({ '0.6': false, '1.0': true });
 
 const rolledBackWith = async (label: string, write: () => Promise<unknown>) => {
   await expectToAbort(write);
@@ -59,26 +64,29 @@ describe('ways of reaching the database inside a transaction', () => {
 
   scenario(
     'A08',
-    'an EntityManager captured before the transaction does not join it',
-    change('§5', 'joins the transaction, like a boot-time repository'),
+    'an EntityManager captured before the transaction',
+    change('§5', '0.6 does not join it; 1.0 joins, like a boot-time repository'),
     async () => {
       const bootTimeManager = ledger.dataSource.manager;
 
       const write = () => bootTimeManager.insert('Entry', { label: 'a' });
 
-      expect(await rolledBackWith('a', write)).toBe(false);
+      expect(await rolledBackWith('a', write)).toBe(joinsOnlyIn10);
     },
   );
 
   scenario(
     'A09',
-    'dataSource.transaction() inside runs a separate transaction that survives the outer rollback',
-    change('§5', 'becomes a savepoint in the outer transaction and rolls back with it'),
+    'dataSource.transaction() inside the transaction',
+    change(
+      '§5',
+      '0.6 runs a separate transaction that survives the outer rollback; 1.0 makes it a savepoint',
+    ),
     async () => {
       const write = () =>
         ledger.dataSource.transaction((manager) => manager.insert('Entry', { label: 'a' }));
 
-      expect(await rolledBackWith('a', write)).toBe(false);
+      expect(await rolledBackWith('a', write)).toBe(joinsOnlyIn10);
     },
   );
 
@@ -98,10 +106,8 @@ describe('ways of reaching the database inside a transaction', () => {
 
   scenario(
     'A11',
-    'a QueryRunner created by user code inside the transaction uses its own connection',
-    open(
-      'should createQueryRunner() inside a transaction return the transaction runner (seam checks)?',
-    ),
+    'a QueryRunner created by user code inside the transaction',
+    change('§5', '0.6 gives it its own connection; 1.0 returns the transaction runner'),
     async () => {
       const write = async () => {
         const queryRunner = ledger.dataSource.createQueryRunner();
@@ -112,28 +118,73 @@ describe('ways of reaching the database inside a transaction', () => {
         }
       };
 
-      expect(await rolledBackWith('a', write)).toBe(false);
+      expect(await rolledBackWith('a', write)).toBe(joinsOnlyIn10);
     },
   );
 
   scenario(
     'A12',
-    'a second registered DataSource touched inside the transaction autocommits its writes',
-    change('§8', 'touching a second database throws by default; crossDatabase: "allow" opts in'),
+    "a user's own QueryRunner with startTransaction() inside the transaction",
+    change(
+      '§5',
+      '0.6 commits it separately; 1.0 makes it a savepoint that rolls back with the outer',
+    ),
     async () => {
-      expect(await rolledBackWith('a', () => second.write('a'))).toBe(true);
-      expect(await second.committedLabels()).toEqual(['a']);
+      const write = async () => {
+        const queryRunner = ledger.dataSource.createQueryRunner();
+        try {
+          await queryRunner.startTransaction();
+          await queryRunner.query("INSERT INTO ledger (label) VALUES ('a')");
+          await queryRunner.commitTransaction();
+        } finally {
+          await queryRunner.release();
+        }
+      };
+
+      expect(await rolledBackWith('a', write)).toBe(joinsOnlyIn10);
     },
   );
 
   scenario(
     'A13',
-    'connectionName selects the DataSource the transaction runs on',
-    change('§8', 'no connectionName: the database is inferred from the first query'),
+    'the transaction touches a second registered DataSource after the default one',
+    change(
+      '§8',
+      '0.6 autocommits the second database writes; 1.0 rejects at the first query on the second database (parked proposal 2 would keep 0.6 behaviour)',
+    ),
     async () => {
-      await expectToAbort(() => second.write('a'), { connectionName: 'second' });
+      const outcome = runInTransaction(async () => {
+        await ledger.write('outer');
+        await second.write('a');
+        throw new Abort();
+      });
 
-      expect(await second.committedLabels()).toEqual([]);
+      await forVersion({
+        '0.6': () => expect(outcome).rejects.toBeInstanceOf(Abort),
+        '1.0': () => expectTransactionalError(outcome),
+      });
+      expect(await ledger.committedLabels()).toEqual([]);
+      expect(await second.committedLabels()).toEqual(byVersion({ '0.6': ['a'], '1.0': [] }));
     },
   );
+
+  scenario(
+    'A14',
+    'a transaction with no DataSource named that only touches the second DataSource',
+    change(
+      '§8',
+      "0.6 runs it on 'default', so the second database autocommits; 1.0 infers the second database",
+    ),
+    async () => {
+      await expectToAbort(() => second.write('a'));
+
+      expect(await second.committedLabels()).toEqual(byVersion({ '0.6': ['a'], '1.0': [] }));
+    },
+  );
+
+  scenario('A15', 'a named DataSource runs the transaction on that database', same, async () => {
+    await expectToAbort(() => second.write('a'), { dataSource: 'second' });
+
+    expect(await second.committedLabels()).toEqual([]);
+  });
 });

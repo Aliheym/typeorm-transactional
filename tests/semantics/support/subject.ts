@@ -1,7 +1,44 @@
-import { initializeTransactionalContext, type StorageDriver } from 'typeorm-transactional-0.6';
+import type { DataSource } from 'typeorm';
 
-export * from 'typeorm-transactional-0.6';
+const versions = ['0.6', '1.0'] as const;
 
-const storageDriver = (process.env.TEST_STORAGE_DRIVER ?? 'ASYNC_LOCAL_STORAGE') as StorageDriver;
+export type Version = (typeof versions)[number];
 
-initializeTransactionalContext({ storageDriver });
+export type Propagation =
+  'required' | 'requiresNew' | 'nested' | 'supports' | 'mandatory' | 'never' | 'notSupported';
+
+export type IsolationLevel =
+  'readUncommitted' | 'readCommitted' | 'repeatableRead' | 'serializable';
+
+export interface TransactionOptions {
+  propagation?: Propagation;
+  isolationLevel?: IsolationLevel;
+  dataSource?: string;
+  readOnly?: boolean;
+  noRollbackFor?: (abstract new (...args: never[]) => Error)[];
+}
+
+export interface Subject {
+  version: Version;
+  TransactionalError: abstract new (...args: never[]) => Error;
+  enableTransactions(dataSource: DataSource, name: string): void;
+  runInTransaction<T>(fn: () => T | Promise<T>, options?: TransactionOptions): Promise<T>;
+  Transactional(options?: TransactionOptions): MethodDecorator;
+  beforeCommit(hook: () => unknown): void;
+  afterCommit(hook: () => unknown, options?: { background?: boolean }): void;
+  afterRollback(hook: (error: unknown) => unknown): void;
+  afterCompletion(hook: (error: unknown) => unknown): void;
+}
+
+const version = (process.env.TEST_SUBJECT ?? '0.6') as Version;
+if (!versions.includes(version)) {
+  throw new Error(`TEST_SUBJECT must be one of ${versions.join(', ')}, got "${version}"`);
+}
+
+export const subject: Subject = (await import(`./subjects/${version}.ts`)).subject;
+
+export const byVersion = <T>(values: Record<Version, T>): T => values[subject.version];
+
+export const forVersion = async (actions: Record<Version, () => unknown>) => {
+  await actions[subject.version]();
+};

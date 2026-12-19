@@ -2,8 +2,10 @@ import { describe, expect } from 'vitest';
 import { change, same, scenario } from './support/intent';
 import { createBarrier, createLatch, nextMacrotask } from './support/latch';
 import { useLedger } from './support/ledger';
-import { Abort, writeThenFailWith, writeWith } from './support/outcomes';
-import { Propagation, runInTransaction, runOnTransactionCommit } from './support/subject';
+import { Abort, expectTransactionalError, writeThenFailWith, writeWith } from './support/outcomes';
+import { byVersion, forVersion, type Propagation, subject } from './support/subject';
+
+const { runInTransaction, afterCommit } = subject;
 
 const ledger = useLedger();
 
@@ -83,12 +85,25 @@ describe('concurrent transactions', () => {
 
   scenario(
     'C04',
-    'parallel NESTED siblings run as independent transactions with independent outcomes',
-    change('§6', 'parallel NESTED siblings on one transaction are rejected with a clear error'),
+    'parallel NESTED siblings',
+    change(
+      '§6',
+      '0.6 runs them as independent transactions; 1.0 rejects a parallel sibling with a TransactionalError',
+    ),
     async () => {
-      await runSiblings(Propagation.NESTED);
+      const outcomes = await runSiblings('nested');
 
-      expect(await ledger.committedLabels()).toEqual(['a']);
+      await forVersion({
+        '0.6': async () => {
+          expect(outcomes.map((outcome) => outcome.status)).toEqual(['fulfilled', 'rejected']);
+          expect(await ledger.committedLabels()).toEqual(['a']);
+        },
+        '1.0': async () =>
+          expect(outcomes).toContainEqual({
+            status: 'rejected',
+            reason: expect.any(subject.TransactionalError),
+          }),
+      });
     },
   );
 
@@ -97,7 +112,7 @@ describe('concurrent transactions', () => {
     'parallel REQUIRES_NEW siblings run as independent transactions with independent outcomes',
     same,
     async () => {
-      await runSiblings(Propagation.REQUIRES_NEW);
+      await runSiblings('requiresNew');
 
       expect(await ledger.committedLabels()).toEqual(['a']);
     },
@@ -105,19 +120,25 @@ describe('concurrent transactions', () => {
 
   scenario(
     'C06',
-    'work that outlives the transaction runs outside it and autocommits',
-    change('§6', 'rejects with TransactionAlreadyFinishedError naming the transactional call'),
+    'work that outlives the transaction queries after it finished',
+    change(
+      '§6',
+      '0.6 runs it outside the transaction and autocommits; 1.0 rejects with TransactionAlreadyFinishedError',
+    ),
     async () => {
       const finished = createLatch();
-      let lateWrite: Promise<void> | undefined;
+      let lateWrite = Promise.resolve();
 
       await runInTransaction(async () => {
         lateWrite = finished.opened.then(() => ledger.write('late'));
       });
       finished.open();
 
-      await expect(lateWrite).resolves.toBeUndefined();
-      expect(await ledger.committedLabels()).toEqual(['late']);
+      await forVersion({
+        '0.6': () => expect(lateWrite).resolves.toBeUndefined(),
+        '1.0': () => expectTransactionalError(lateWrite, 'TransactionAlreadyFinishedError'),
+      });
+      expect(await ledger.committedLabels()).toEqual(byVersion({ '0.6': ['late'], '1.0': [] }));
     },
   );
 
@@ -131,7 +152,7 @@ describe('concurrent transactions', () => {
 
       const run = (name: string, fail: boolean) =>
         runInTransaction(async () => {
-          runOnTransactionCommit(() => events.push(`${name}:commit`));
+          afterCommit(() => events.push(`${name}:commit`));
           await bothRegistered();
           if (fail) throw new Abort();
         });

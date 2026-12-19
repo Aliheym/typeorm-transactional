@@ -1,15 +1,18 @@
 import { describe, expect } from 'vitest';
-import { change, same, scenario } from './support/intent';
+import { database } from './support/database';
+import { added, change, same, scenario } from './support/intent';
 import { useLedger } from './support/ledger';
 import {
   expectToAbort,
-  failWithDatabaseError,
+  expectUnexpectedRollback,
   runWith,
   swallow,
   writeThenFailWith,
   writeWith,
 } from './support/outcomes';
-import { Propagation, runInTransaction } from './support/subject';
+import { byVersion, forVersion, type Propagation, subject } from './support/subject';
+
+const { runInTransaction, afterCommit } = subject;
 
 const ledger = useLedger();
 
@@ -19,35 +22,50 @@ const failingInner = (propagation: Propagation, label: string) =>
 const succeedingInner = (propagation: Propagation, label: string) =>
   writeWith(ledger, propagation, label);
 
+const expectCommittedIn06AndUnexpectedRollbackIn10 = (
+  outcome: Promise<unknown>,
+  committedIn06: string[],
+) =>
+  forVersion({
+    '0.6': async () => {
+      await outcome;
+      expect(await ledger.committedLabels()).toEqual(committedIn06);
+    },
+    '1.0': async () => {
+      await expectUnexpectedRollback(outcome);
+      expect(await ledger.committedLabels()).toEqual([]);
+    },
+  });
+
 describe('an inner call fails and the outer call catches the error', () => {
   scenario(
     'O01',
-    "REQUIRED: the outer transaction commits, including the inner call's partial writes (#46)",
+    'REQUIRED inner call writes, fails, and the outer catches the error (#46)',
     change(
       '§6',
-      'rollback-only: the outer call rolls back and rejects with UnexpectedRollbackError',
+      '0.6 commits the outer and the partial inner writes; 1.0 marks rollback-only, rolls back and rejects with UnexpectedRollbackError',
     ),
     async () => {
-      await runInTransaction(async () => {
+      const outcome = runInTransaction(async () => {
         await ledger.write('outer');
-        await swallow(failingInner(Propagation.REQUIRED, 'inner'));
+        await swallow(failingInner('required', 'inner'));
       });
 
-      expect(await ledger.committedLabels()).toEqual(['inner', 'outer']);
+      await expectCommittedIn06AndUnexpectedRollbackIn10(outcome, ['inner', 'outer']);
     },
   );
 
   scenario(
     'O02',
-    'SUPPORTS and MANDATORY behave like REQUIRED: partial writes commit',
-    change('§6', 'rollback-only, as O01'),
+    'SUPPORTS and MANDATORY inner calls fail and the outer catches the errors',
+    change('§6', 'as O01'),
     async () => {
-      await runInTransaction(async () => {
-        await swallow(failingInner(Propagation.SUPPORTS, 'supports'));
-        await swallow(failingInner(Propagation.MANDATORY, 'mandatory'));
+      const outcome = runInTransaction(async () => {
+        await swallow(failingInner('supports', 'supports'));
+        await swallow(failingInner('mandatory', 'mandatory'));
       });
 
-      expect(await ledger.committedLabels()).toEqual(['mandatory', 'supports']);
+      await expectCommittedIn06AndUnexpectedRollbackIn10(outcome, ['mandatory', 'supports']);
     },
   );
 
@@ -58,7 +76,7 @@ describe('an inner call fails and the outer call catches the error', () => {
     async () => {
       await runInTransaction(async () => {
         await ledger.write('outer');
-        await swallow(failingInner(Propagation.REQUIRES_NEW, 'inner'));
+        await swallow(failingInner('requiresNew', 'inner'));
       });
 
       expect(await ledger.committedLabels()).toEqual(['outer']);
@@ -72,7 +90,7 @@ describe('an inner call fails and the outer call catches the error', () => {
     async () => {
       await runInTransaction(async () => {
         await ledger.write('outer');
-        await swallow(failingInner(Propagation.NESTED, 'inner'));
+        await swallow(failingInner('nested', 'inner'));
       });
 
       expect(await ledger.committedLabels()).toEqual(['outer']);
@@ -81,36 +99,35 @@ describe('an inner call fails and the outer call catches the error', () => {
 
   scenario(
     'O05',
-    'REQUIRED with a database error: Postgres aborts the transaction and later queries in the outer call fail',
-    change('§6', 'rollback-only: the outer call rejects with UnexpectedRollbackError'),
+    'REQUIRED with a database error: Postgres aborts the transaction, so later queries in the outer call fail and it rolls back',
+    same,
     async () => {
       const outcome = runInTransaction(async () => {
         await ledger.write('outer');
-        await swallow(runInTransaction(() => failWithDatabaseError(ledger)));
+        await swallow(runInTransaction(() => ledger.failWithDatabaseError()));
         await ledger.write('after');
       });
 
-      await expect(outcome).rejects.toThrow(/current transaction is aborted/);
+      await expect(outcome).rejects.toSatisfy(database.errors.isAbortedTransaction);
       expect(await ledger.committedLabels()).toEqual([]);
     },
   );
 
   scenario(
     'O06',
-    'REQUIRED with a database error: the outer call resolves although Postgres rolled everything back',
+    'REQUIRED inner call hits a database error, the outer catches it and returns without querying',
     change(
       '§6',
-      'rollback-only: the outer call rejects with UnexpectedRollbackError instead of resolving',
+      '0.6 resolves although Postgres rolled everything back; 1.0 rejects with UnexpectedRollbackError',
     ),
     async () => {
       const outcome = runInTransaction(async () => {
         await ledger.write('outer');
-        await swallow(runInTransaction(() => failWithDatabaseError(ledger)));
+        await swallow(runInTransaction(() => ledger.failWithDatabaseError()));
         return 'done';
       });
 
-      await expect(outcome).resolves.toBe('done');
-      expect(await ledger.committedLabels()).toEqual([]);
+      await expectCommittedIn06AndUnexpectedRollbackIn10(outcome, []);
     },
   );
 
@@ -121,7 +138,7 @@ describe('an inner call fails and the outer call catches the error', () => {
     async () => {
       await runInTransaction(async () => {
         await ledger.write('outer');
-        await swallow(runWith(Propagation.NESTED, () => failWithDatabaseError(ledger)));
+        await swallow(runWith('nested', () => ledger.failWithDatabaseError()));
         await ledger.write('after');
       });
 
@@ -138,34 +155,37 @@ describe('an inner call succeeds and the outer call then fails', () => {
     });
 
   scenario('O08', 'REQUIRED: the inner writes roll back with the outer', same, async () => {
-    await outerThatFailsAfter(() => succeedingInner(Propagation.REQUIRED, 'inner'));
+    await outerThatFailsAfter(() => succeedingInner('required', 'inner'));
 
     expect(await ledger.committedLabels()).toEqual([]);
   });
 
   scenario('O09', 'REQUIRES_NEW: the inner writes stay committed', same, async () => {
-    await outerThatFailsAfter(() => succeedingInner(Propagation.REQUIRES_NEW, 'inner'));
+    await outerThatFailsAfter(() => succeedingInner('requiresNew', 'inner'));
 
     expect(await ledger.committedLabels()).toEqual(['inner']);
   });
 
   scenario(
     'O10',
-    'NESTED: the inner writes stay committed',
-    change('§6', 'savepoint released into the outer: the inner writes roll back with the outer'),
+    'NESTED inner writes when the outer then fails',
+    change('§6', '0.6 keeps them committed; 1.0 rolls them back with the outer (savepoint)'),
     async () => {
-      await outerThatFailsAfter(() => succeedingInner(Propagation.NESTED, 'inner'));
+      await outerThatFailsAfter(() => succeedingInner('nested', 'inner'));
 
-      expect(await ledger.committedLabels()).toEqual(['inner']);
+      expect(await ledger.committedLabels()).toEqual(byVersion({ '0.6': ['inner'], '1.0': [] }));
     },
   );
 });
 
 describe('an inner call touches a row the outer transaction has locked', () => {
-  const lockTimeout = /lock timeout/;
-
   const updateSharedRow = (label: string) =>
-    ledger.dataSource.query("UPDATE ledger SET label = $1 WHERE label LIKE 'shared%'", [label]);
+    ledger.repository
+      .createQueryBuilder()
+      .update()
+      .set({ label })
+      .where('label LIKE :shared', { shared: 'shared%' })
+      .execute();
 
   const outerHoldingTheSharedRowLock = async (inner: () => Promise<unknown>) => {
     await ledger.write('shared');
@@ -177,7 +197,7 @@ describe('an inner call touches a row the outer transaction has locked', () => {
 
   const innerUpdatingTheSharedRow = (propagation: Propagation) =>
     runWith(propagation, async () => {
-      await ledger.dataSource.query("SET LOCAL lock_timeout = '300ms'");
+      await ledger.limitLockWait();
       await updateSharedRow('shared by inner');
     });
 
@@ -187,19 +207,80 @@ describe('an inner call touches a row the outer transaction has locked', () => {
     same,
     async () => {
       await outerHoldingTheSharedRowLock(() =>
-        expect(innerUpdatingTheSharedRow(Propagation.REQUIRES_NEW)).rejects.toThrow(lockTimeout),
+        expect(innerUpdatingTheSharedRow('requiresNew')).rejects.toSatisfy(
+          database.errors.isLockTimeout,
+        ),
       );
     },
   );
 
   scenario(
     'O12',
-    'NESTED waits on the outer transaction and deadlocks with it',
-    change('§6', 'savepoint on the same connection: the update succeeds'),
+    'NESTED updates a row the outer has locked',
+    change('§6', '0.6 deadlocks with the outer; 1.0 succeeds (savepoint on the same connection)'),
     async () => {
       await outerHoldingTheSharedRowLock(() =>
-        expect(innerUpdatingTheSharedRow(Propagation.NESTED)).rejects.toThrow(lockTimeout),
+        forVersion({
+          '0.6': () =>
+            expect(innerUpdatingTheSharedRow('nested')).rejects.toSatisfy(
+              database.errors.isLockTimeout,
+            ),
+          '1.0': () => innerUpdatingTheSharedRow('nested'),
+        }),
       );
+
+      expect(await ledger.committedLabels()).toEqual(
+        byVersion({ '0.6': ['shared by outer'], '1.0': ['shared by inner'] }),
+      );
+    },
+  );
+});
+
+describe('commit on error (#59)', () => {
+  class PaymentDeclined extends Error {}
+
+  scenario(
+    'O13',
+    'an error listed in noRollbackFor commits the transaction and still rejects with that error',
+    added('§9'),
+    async () => {
+      const failure = new PaymentDeclined();
+      const events: string[] = [];
+
+      const outcome = runInTransaction(
+        async () => {
+          afterCommit(() => events.push('commit'));
+          await ledger.write('declined payment');
+          throw failure;
+        },
+        { noRollbackFor: [PaymentDeclined] },
+      );
+
+      await expect(outcome).rejects.toBe(failure);
+      expect(events).toEqual(['commit']);
+      expect(await ledger.committedLabels()).toEqual(['declined payment']);
+    },
+  );
+
+  scenario(
+    'O14',
+    'a caught inner error listed in noRollbackFor does not mark the outer rollback-only',
+    added('§6/§9'),
+    async () => {
+      await runInTransaction(async () => {
+        await ledger.write('outer');
+        await swallow(
+          runInTransaction(
+            async () => {
+              await ledger.write('inner');
+              throw new PaymentDeclined();
+            },
+            { noRollbackFor: [PaymentDeclined] },
+          ),
+        );
+      });
+
+      expect(await ledger.committedLabels()).toEqual(['inner', 'outer']);
     },
   );
 });

@@ -1,8 +1,11 @@
 import { describe, expect } from 'vitest';
+
 import { change, same, scenario } from './support/intent';
 import { useLedger } from './support/ledger';
-import { Abort, expectToAbort, runWith } from './support/outcomes';
-import { Propagation, runInTransaction, TransactionalError } from './support/subject';
+import { Abort, expectToAbort, expectTransactionalError, runWith } from './support/outcomes';
+import { byVersion, subject } from './support/subject';
+
+const { runInTransaction } = subject;
 
 const ledger = useLedger();
 
@@ -37,13 +40,10 @@ describe('propagation without an outer transaction', () => {
   );
 
   scenario('P03', 'SUPPORTS runs without a transaction', same, async () => {
-    const outcome = runInTransaction(
-      async () => {
-        expect(await writeAndCheckVisibleOutside('a')).toBe(true);
-        throw new Abort();
-      },
-      { propagation: Propagation.SUPPORTS },
-    );
+    const outcome = runWith('supports', async () => {
+      expect(await writeAndCheckVisibleOutside('a')).toBe(true);
+      throw new Abort();
+    });
 
     await expect(outcome).rejects.toBeInstanceOf(Abort);
     expect(await ledger.committedLabels()).toEqual(['a']);
@@ -51,56 +51,38 @@ describe('propagation without an outer transaction', () => {
 
   scenario(
     'P04',
-    'MANDATORY rejects with TransactionalError and never runs the function',
-    change('§6', 'rejects with a dedicated typed error, still a TransactionalError subclass'),
+    'MANDATORY rejects with a TransactionalError and never runs the function',
+    same,
     async () => {
       let ran = false;
 
-      const outcome = runInTransaction(
-        async () => {
+      await expectTransactionalError(
+        runWith('mandatory', async () => {
           ran = true;
-        },
-        { propagation: Propagation.MANDATORY },
+        }),
       );
-
-      await expect(outcome).rejects.toBeInstanceOf(TransactionalError);
       expect(ran).toBe(false);
     },
   );
 
   scenario('P05', 'NEVER runs without a transaction', same, async () => {
-    const visibleInside = await runInTransaction(() => writeAndCheckVisibleOutside('a'), {
-      propagation: Propagation.NEVER,
-    });
-
-    expect(visibleInside).toBe(true);
+    expect(await runWith('never', () => writeAndCheckVisibleOutside('a'))).toBe(true);
   });
 
   scenario('P06', 'NOT_SUPPORTED runs without a transaction', same, async () => {
-    const visibleInside = await runInTransaction(() => writeAndCheckVisibleOutside('a'), {
-      propagation: Propagation.NOT_SUPPORTED,
-    });
-
-    expect(visibleInside).toBe(true);
+    expect(await runWith('notSupported', () => writeAndCheckVisibleOutside('a'))).toBe(true);
   });
 
   scenario('P07', 'REQUIRES_NEW starts a transaction', same, async () => {
-    const visibleInside = await runInTransaction(() => writeAndCheckVisibleOutside('a'), {
-      propagation: Propagation.REQUIRES_NEW,
-    });
-
-    expect(visibleInside).toBe(false);
+    expect(await runWith('requiresNew', () => writeAndCheckVisibleOutside('a'))).toBe(false);
     expect(await ledger.committedLabels()).toEqual(['a']);
   });
 
   scenario('P08', 'NESTED starts a transaction, like REQUIRED', same, async () => {
-    const outcome = runInTransaction(
-      async () => {
-        expect(await writeAndCheckVisibleOutside('a')).toBe(false);
-        throw new Abort();
-      },
-      { propagation: Propagation.NESTED },
-    );
+    const outcome = runWith('nested', async () => {
+      expect(await writeAndCheckVisibleOutside('a')).toBe(false);
+      throw new Abort();
+    });
 
     await expect(outcome).rejects.toBeInstanceOf(Abort);
     expect(await ledger.committedLabels()).toEqual([]);
@@ -153,7 +135,7 @@ describe('propagation inside an outer REQUIRED transaction', () => {
 
   scenario('P13', 'REQUIRED joins the outer transaction', same, async () => {
     await insideOuterThatAborts(() =>
-      runWith(Propagation.REQUIRED, async () => {
+      runWith('required', async () => {
         expect(await writeAndCheckVisibleOutside('inner')).toBe(false);
       }),
     );
@@ -162,33 +144,31 @@ describe('propagation inside an outer REQUIRED transaction', () => {
   });
 
   scenario('P14', 'SUPPORTS joins the outer transaction', same, async () => {
-    await insideOuterThatAborts(() => runWith(Propagation.SUPPORTS, () => ledger.write('inner')));
+    await insideOuterThatAborts(() => runWith('supports', () => ledger.write('inner')));
 
     expect(await ledger.committedLabels()).toEqual([]);
   });
 
   scenario('P15', 'MANDATORY joins the outer transaction', same, async () => {
-    await insideOuterThatAborts(() => runWith(Propagation.MANDATORY, () => ledger.write('inner')));
+    await insideOuterThatAborts(() => runWith('mandatory', () => ledger.write('inner')));
 
     expect(await ledger.committedLabels()).toEqual([]);
   });
 
   scenario(
     'P16',
-    'NEVER rejects with TransactionalError and never runs the function',
-    change('§6', 'rejects with a dedicated typed error, still a TransactionalError subclass'),
+    'NEVER rejects with a TransactionalError and never runs the function',
+    same,
     async () => {
       let ran = false;
 
-      await runInTransaction(async () => {
-        const inner = runInTransaction(
-          async () => {
+      await runInTransaction(() =>
+        expectTransactionalError(
+          runWith('never', async () => {
             ran = true;
-          },
-          { propagation: Propagation.NEVER },
-        );
-        await expect(inner).rejects.toBeInstanceOf(TransactionalError);
-      });
+          }),
+        ),
+      );
 
       expect(ran).toBe(false);
     },
@@ -200,7 +180,7 @@ describe('propagation inside an outer REQUIRED transaction', () => {
     same,
     async () => {
       await insideOuterThatAborts(() =>
-        runWith(Propagation.NOT_SUPPORTED, async () => {
+        runWith('notSupported', async () => {
           expect(await writeAndCheckVisibleOutside('inner')).toBe(true);
         }),
       );
@@ -211,7 +191,7 @@ describe('propagation inside an outer REQUIRED transaction', () => {
 
   scenario('P18', 'the outer transaction resumes after a NOT_SUPPORTED call', same, async () => {
     await insideOuterThatAborts(async () => {
-      await runWith(Propagation.NOT_SUPPORTED, () => ledger.write('suspended'));
+      await runWith('notSupported', () => ledger.write('suspended'));
       expect(await writeAndCheckVisibleOutside('resumed')).toBe(false);
     });
 
@@ -224,7 +204,7 @@ describe('propagation inside an outer REQUIRED transaction', () => {
     same,
     async () => {
       await insideOuterThatAborts(async () => {
-        await runWith(Propagation.REQUIRES_NEW, async () => {
+        await runWith('requiresNew', async () => {
           expect(await writeAndCheckVisibleOutside('inner')).toBe(false);
         });
         expect(await ledger.isCommitted('inner')).toBe(true);
@@ -236,15 +216,18 @@ describe('propagation inside an outer REQUIRED transaction', () => {
 
   scenario(
     'P20',
-    'NESTED runs in its own transaction that commits before the outer one ends',
-    change('§6', 'savepoint in the outer transaction: inner writes roll back with the outer'),
+    'NESTED inner call succeeds, then the outer rolls back',
+    change(
+      '§6',
+      '0.6 commits the inner on its own; 1.0 uses a savepoint, so the inner rolls back with the outer',
+    ),
     async () => {
       await insideOuterThatAborts(async () => {
-        await runWith(Propagation.NESTED, () => ledger.write('inner'));
-        expect(await ledger.isCommitted('inner')).toBe(true);
+        await runWith('nested', () => ledger.write('inner'));
+        expect(await ledger.isCommitted('inner')).toBe(byVersion({ '0.6': true, '1.0': false }));
       });
 
-      expect(await ledger.committedLabels()).toEqual(['inner']);
+      expect(await ledger.committedLabels()).toEqual(byVersion({ '0.6': ['inner'], '1.0': [] }));
     },
   );
 
@@ -254,7 +237,7 @@ describe('propagation inside an outer REQUIRED transaction', () => {
     same,
     async () => {
       await insideOuterThatAborts(() =>
-        runWith(Propagation.REQUIRES_NEW, async () => {
+        runWith('requiresNew', async () => {
           expect(await ledger.repository.countBy({ label: 'outer' })).toBe(0);
         }),
       );
@@ -263,12 +246,14 @@ describe('propagation inside an outer REQUIRED transaction', () => {
 
   scenario(
     'P22',
-    "NESTED does not see the outer transaction's uncommitted writes",
-    change('§6', 'savepoint on the same connection: sees the outer writes'),
+    "NESTED reading the outer transaction's uncommitted writes",
+    change('§6', '0.6 does not see them (own connection); 1.0 does (savepoint, same connection)'),
     async () => {
       await insideOuterThatAborts(() =>
-        runWith(Propagation.NESTED, async () => {
-          expect(await ledger.repository.countBy({ label: 'outer' })).toBe(0);
+        runWith('nested', async () => {
+          expect(await ledger.repository.countBy({ label: 'outer' })).toBe(
+            byVersion({ '0.6': 0, '1.0': 1 }),
+          );
         }),
       );
     },
