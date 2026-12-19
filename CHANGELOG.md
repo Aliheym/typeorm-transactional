@@ -38,3 +38,15 @@
 - Fix: publish only the compiled library to npm. Entity globs that reach into `node_modules` no longer load the package's TypeScript tests and fail with "Cannot use import statement outside a module" ([#25](https://github.com/Aliheym/typeorm-transactional/issues/25), [#32](https://github.com/Aliheym/typeorm-transactional/issues/32), [#74](https://github.com/Aliheym/typeorm-transactional/pull/74)).
 - Chore: README: a fuller Jest mock ([#50](https://github.com/Aliheym/typeorm-transactional/issues/50)) and how to reuse the registered data source when Nest calls `dataSourceFactory` more than once ([#53](https://github.com/Aliheym/typeorm-transactional/issues/53)) ([#76](https://github.com/Aliheym/typeorm-transactional/pull/76)).
 - Chore: publish releases of older lines under a `release-X.Y` npm dist-tag instead of `latest` ([#75](https://github.com/Aliheym/typeorm-transactional/pull/75)).
+
+# 0.6.0
+
+0.6 is a bridge release towards 1.0. See [Upgrading from 0.5 to 0.6](README.md#upgrading-from-05-to-06).
+
+- Feature: support TypeORM 1.x ([#61](https://github.com/Aliheym/typeorm-transactional/issues/61), [#81](https://github.com/Aliheym/typeorm-transactional/pull/81)).
+- Feature: log a `DeprecationWarning` when the `cls-hooked` storage driver is used, including when `storageDriver` isn't set (`TYPEORM_TRANSACTIONAL_DEP001`), and when `Propagation.NESTED` is used, which will use savepoints in 1.0 (`TYPEORM_TRANSACTIONAL_DEP002`, [#54](https://github.com/Aliheym/typeorm-transactional/issues/54)). Behaviour is unchanged ([#79](https://github.com/Aliheym/typeorm-transactional/pull/79)).
+- Fix: errors thrown by the library now pass `instanceof TransactionalError`. The ES5 build left them as plain `Error` instances ([#83](https://github.com/Aliheym/typeorm-transactional/pull/83)).
+- Chore: **breaking for installs**: require Node.js 18 or later, and declare the peer dependencies as `typeorm` `^0.3.10 || ^1` and `reflect-metadata` `^0.1.12 || ^0.2.0`. npm refuses to install 0.6 next to TypeORM 0.2.x or 0.3.0–0.3.9 ([#82](https://github.com/Aliheym/typeorm-transactional/pull/82)).
+- Refactor: compile for ES2022 instead of ES5, with native `async`/`await` and classes ([#83](https://github.com/Aliheym/typeorm-transactional/pull/83)).
+- Chore: update dev tooling to TypeScript 5.9, ESLint 9, Prettier 3 and Jest 30, and check in CI that the package can be imported from ESM ([#80](https://github.com/Aliheym/typeorm-transactional/pull/80)).
+- Chore: README: upgrading from 0.5, the deprecation warnings and how to silence them, TypeORM 1.x ([#84](https://github.com/Aliheym/typeorm-transactional/pull/84)).
