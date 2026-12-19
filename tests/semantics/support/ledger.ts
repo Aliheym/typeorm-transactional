@@ -1,9 +1,9 @@
 import { basename } from 'node:path';
-import { Client } from 'pg';
 import { DataSource, EntitySchema, type Repository } from 'typeorm';
 import { afterAll, beforeAll, beforeEach, expect } from 'vitest';
 
-import { addTransactionalDataSource } from './subject';
+import { database, type Observer } from './database';
+import { type IsolationLevel, subject } from './subject';
 
 interface Entry {
   id: number;
@@ -19,13 +19,6 @@ const EntrySchema = new EntitySchema<Entry>({
   },
 });
 
-const connection = {
-  host: process.env.TEST_DATABASE_HOST ?? 'localhost',
-  port: Number(process.env.TEST_DATABASE_PORT ?? 5435),
-  user: 'postgres',
-  password: 'postgres',
-};
-
 const createCustomRepository = (repository: Repository<Entry>) =>
   repository.extend({
     record(label: string) {
@@ -33,7 +26,7 @@ const createCustomRepository = (repository: Repository<Entry>) =>
     },
   });
 
-export type CustomEntryRepository = ReturnType<typeof createCustomRepository>;
+type CustomEntryRepository = ReturnType<typeof createCustomRepository>;
 
 export interface Ledger {
   dataSource: DataSource;
@@ -42,6 +35,9 @@ export interface Ledger {
   write(label: string): Promise<void>;
   committedLabels(): Promise<string[]>;
   isCommitted(label: string): Promise<boolean>;
+  currentIsolation(): Promise<IsolationLevel>;
+  failWithDatabaseError(): Promise<unknown>;
+  limitLockWait(): Promise<unknown>;
 }
 
 const databaseNameFor = (ledgerName: string) => {
@@ -49,51 +45,29 @@ const databaseNameFor = (ledgerName: string) => {
   return `semantics_${testFile}_${ledgerName}_${process.pid}`.replace(/\W/g, '_');
 };
 
-const withAdminClient = async (run: (client: Client) => Promise<unknown>) => {
-  const client = new Client({ ...connection, database: 'postgres' });
-  await client.connect();
-  try {
-    await run(client);
-  } finally {
-    await client.end();
-  }
-};
-
 export const useLedgers = <Name extends string>(...names: Name[]) => {
   const ledgers = Object.fromEntries(names.map((name) => [name, {}])) as Record<Name, Ledger>;
-  const observers: Client[] = [];
+  const observers: Observer[] = [];
   const databases: string[] = [];
 
   beforeAll(async () => {
     for (const name of names) {
-      const database = databaseNameFor(name);
-      await withAdminClient((admin) => admin.query(`CREATE DATABASE ${database}`));
-      databases.push(database);
+      const databaseName = databaseNameFor(name);
+      await database.createDatabase(databaseName);
+      databases.push(databaseName);
       const dataSource = new DataSource({
-        type: 'postgres',
-        host: connection.host,
-        port: connection.port,
-        username: connection.user,
-        password: connection.password,
-        database,
+        ...database.dataSourceOptions(databaseName),
         entities: [EntrySchema],
         synchronize: true,
-        poolSize: 20,
       });
       await dataSource.initialize();
-      addTransactionalDataSource({ name, dataSource });
+      subject.enableTransactions(dataSource, name);
 
-      const observer = new Client({ ...connection, database });
-      await observer.connect();
+      const observer = await database.connectObserver(databaseName);
       observers.push(observer);
 
       const repository = dataSource.getRepository(EntrySchema);
-      const committedLabels = async () => {
-        const { rows } = await observer.query<{ label: string }>(
-          'SELECT label FROM ledger ORDER BY label',
-        );
-        return rows.map((row) => row.label);
-      };
+      const query = (sql: string) => dataSource.query(sql);
 
       Object.assign(ledgers[name], {
         dataSource,
@@ -102,22 +76,23 @@ export const useLedgers = <Name extends string>(...names: Name[]) => {
         write: async (label: string) => {
           await repository.insert({ label });
         },
-        committedLabels,
-        isCommitted: async (label: string) => (await committedLabels()).includes(label),
+        committedLabels: observer.labels,
+        isCommitted: async (label: string) => (await observer.labels()).includes(label),
+        currentIsolation: () => database.currentIsolation(query),
+        failWithDatabaseError: () => database.failWithError(query),
+        limitLockWait: () => database.limitLockWait(query),
       } satisfies Ledger);
     }
   });
 
   beforeEach(async () => {
-    for (const observer of observers) await observer.query('TRUNCATE ledger');
+    for (const observer of observers) await observer.truncate();
   });
 
   afterAll(async () => {
-    for (const observer of observers) await observer.end();
+    for (const observer of observers) await observer.close();
     for (const name of names) await ledgers[name].dataSource?.destroy();
-    await withAdminClient(async (admin) => {
-      for (const database of databases) await admin.query(`DROP DATABASE IF EXISTS ${database}`);
-    });
+    for (const databaseName of databases) await database.dropDatabase(databaseName);
   });
 
   return ledgers;
