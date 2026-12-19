@@ -2,11 +2,13 @@ import { Namespace, createNamespace, getNamespace } from 'cls-hooked';
 
 import { StorageKey, StorageValue, StorageDriver } from '../interface';
 import { NAMESPACE_TOKEN } from './constants';
+import { warnClsHookedDeprecated } from '../../../deprecations';
 
 export class ClsHookedDriver implements StorageDriver {
   private context: Namespace;
 
   constructor() {
+    warnClsHookedDeprecated();
     this.context = getNamespace(NAMESPACE_TOKEN) ?? createNamespace(NAMESPACE_TOKEN);
   }
 

@@ -11,6 +11,7 @@ import { IsolationLevel } from '../enums/isolation-level';
 import { Propagation } from '../enums/propagation';
 import { runInNewHookContext } from '../hooks';
 import { TransactionalError } from '../errors/transactional';
+import { warnNestedPropagationChanging } from '../deprecations';
 
 export interface WrapInTransactionOptions {
   /**
@@ -90,6 +91,7 @@ export const wrapInTransaction = <Fn extends (this: any, ...args: any[]) => Retu
           return runOriginal();
 
         case Propagation.NESTED:
+          warnNestedPropagationChanging();
           return runWithNewTransaction();
 
         case Propagation.NEVER:
