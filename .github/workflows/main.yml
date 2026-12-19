@@ -1,37 +1,176 @@
 name: main
-on: [push]
+
+on:
+  push:
+    branches: [master]
+    tags: ['v*']
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
-  tests:
+  check:
+    name: Lint and build
     runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        version: ['12.x', '18.x', '20.x']
-        storageDriver: ['ASYNC_LOCAL_STORAGE', 'CLS_HOOKED']
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v3
+      - uses: actions/setup-node@v7
         with:
-          node-version: ${{ matrix.version }}
-          registry-url: 'https://registry.npmjs.org'
+          node-version: '24.x'
+          cache: npm
 
       - name: Install
-        run: npm install
+        run: npm ci
+
+      - name: Lint
+        run: npm run check
+
+      - name: Build
+        run: npm run build
+
+  tests:
+    name: Node ${{ matrix.node }} / TypeORM ${{ matrix.typeorm }} / ${{ matrix.storageDriver }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ['18.x', '20.x', '22.x', '24.x']
+        typeorm: ['0.3.10', '^0.3']
+        storageDriver: ['ASYNC_LOCAL_STORAGE', 'CLS_HOOKED']
+
+    services:
+      postgres-simple:
+        image: postgres:alpine
+        ports:
+          - 5435:5432
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: test
+        options: >-
+          --health-cmd "pg_isready -U postgres -d test"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 15
+      postgres-nest:
+        image: postgres:alpine
+        ports:
+          - 5436:5432
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: test
+        options: >-
+          --health-cmd "pg_isready -U postgres -d test"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 15
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Install TypeORM ${{ matrix.typeorm }}
+        run: npm install --no-save "typeorm@${{ matrix.typeorm }}"
+
+      - name: Show versions
+        run: node --version && npm ls typeorm
 
       - name: Test
-        run: npm test
+        run: npx jest
         env:
           TEST_STORAGE_DRIVER: ${{ matrix.storageDriver }}
 
+  # 0.5.x does not officially support TypeORM 1.x. This job only tells us
+  # whether a change breaks people who already run it on 1.x.
+  tests-typeorm-v1:
+    name: Node 24.x / TypeORM 1.x / ${{ matrix.storageDriver }} (allowed to fail)
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        storageDriver: ['ASYNC_LOCAL_STORAGE', 'CLS_HOOKED']
+
+    services:
+      postgres-simple:
+        image: postgres:alpine
+        ports:
+          - 5435:5432
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: test
+        options: >-
+          --health-cmd "pg_isready -U postgres -d test"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 15
+      postgres-nest:
+        image: postgres:alpine
+        ports:
+          - 5436:5432
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: test
+        options: >-
+          --health-cmd "pg_isready -U postgres -d test"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 15
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24.x'
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      # The Nest integration tests need @nestjs/typeorm 11, the first line that
+      # supports TypeORM 1.x (Nest 12 is ESM-only and the Jest setup can't load it).
+      # --legacy-peer-deps because the other dev dependencies still pin Nest 9.
+      - name: Install TypeORM 1.x
+        run: >-
+          npm install --no-save --legacy-peer-deps
+          "typeorm@^1"
+          "@nestjs/typeorm@^11" "@nestjs/common@^11" "@nestjs/core@^11" "@nestjs/testing@^11"
+
+      - name: Show versions
+        run: node --version && npm ls typeorm || true
+
+      - name: Test
+        run: npx jest
+        env:
+          TEST_STORAGE_DRIVER: ${{ matrix.storageDriver }}
+
+  # Unchanged apart from action versions and the trigger check. Moving this to
+  # npm trusted publishing is a separate change.
   publish:
-    if: startsWith(github.event.ref, 'refs/tags/v')
-    needs: tests
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: [check, tests]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v3
+      - uses: actions/setup-node@v7
         with:
           node-version: '12.x'
           registry-url: 'https://registry.npmjs.org'
