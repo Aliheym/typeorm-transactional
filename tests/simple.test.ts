@@ -18,7 +18,7 @@ import { Counter } from './entities/Counter.entity';
 import { UserRepository } from './repositories/user.repository';
 import { extendUserRepository } from './repositories/extend-user-repository';
 
-import { sleep, getCurrentTransactionId } from './utils';
+import { sleep, getCurrentTransactionId, isUserCreatedInCurrentTransaction } from './utils';
 
 const dataSource: DataSource = new DataSource({
   type: 'postgres',
@@ -39,6 +39,12 @@ const storageDriver =
 initializeTransactionalContext({ storageDriver });
 
 addTransactionalDataSource(dataSource);
+
+const signal = () => {
+  let resolve!: () => void;
+  const promise = new Promise<void>((r) => (resolve = r));
+  return { promise, resolve };
+};
 
 beforeAll(async () => {
   await dataSource.initialize();
@@ -147,43 +153,29 @@ describe('Transactional', () => {
     // We want to check that `save` doesn't create any intermediate transactions
     describe('Repository', () => {
       it('should not create any intermediate transactions', async () => {
-        let transactionIdA: number | null = null;
-        let transactionIdB: number | null = null;
-
         const userRepository = dataSource.getRepository(User);
 
         await runInTransaction(async () => {
-          transactionIdA = await getCurrentTransactionId(dataSource);
           await userRepository.save(new User('John Doe', 100));
+
+          expect(await isUserCreatedInCurrentTransaction(dataSource, 'John Doe')).toBe(true);
         });
 
-        await runInTransaction(async () => {
-          transactionIdB = await getCurrentTransactionId(dataSource);
-        });
-
-        let transactionDiff = transactionIdB! - transactionIdA!;
-        expect(transactionDiff).toBe(1);
+        expect.assertions(1);
       });
     });
 
     describe('Extend Repository', () => {
       it('should not create any intermediate transactions', async () => {
-        let transactionIdA: number | null = null;
-        let transactionIdB: number | null = null;
-
         const customRepository = extendUserRepository(dataSource.getRepository(User));
 
         await runInTransaction(async () => {
-          transactionIdA = await getCurrentTransactionId(dataSource);
           await customRepository.save(new User('John Doe', 100));
+
+          expect(await isUserCreatedInCurrentTransaction(dataSource, 'John Doe')).toBe(true);
         });
 
-        await runInTransaction(async () => {
-          transactionIdB = await getCurrentTransactionId(dataSource);
-        });
-
-        let transactionDiff = transactionIdB! - transactionIdA!;
-        expect(transactionDiff).toBe(1);
+        expect.assertions(1);
       });
     });
 
@@ -636,6 +628,74 @@ describe('Transactional', () => {
         },
         { isolationLevel: IsolationLevel.REPEATABLE_READ },
       );
+    });
+  });
+
+  describe('Overlapping work inside one transaction', () => {
+    it('keeps concurrent REQUIRES_NEW transactions apart from each other and from the outer one', async () => {
+      const secondStarted = signal();
+      const firstRead = signal();
+
+      await runInTransaction(async () => {
+        const outer = await getCurrentTransactionId(dataSource);
+
+        const [first, second] = await Promise.all([
+          runInTransaction(
+            async () => {
+              await secondStarted.promise;
+              const id = await getCurrentTransactionId(dataSource);
+              firstRead.resolve();
+              return id;
+            },
+            { propagation: Propagation.REQUIRES_NEW },
+          ),
+          runInTransaction(
+            async () => {
+              const id = await getCurrentTransactionId(dataSource);
+              secondStarted.resolve();
+              await firstRead.promise;
+              return id;
+            },
+            { propagation: Propagation.REQUIRES_NEW },
+          ),
+        ]);
+
+        const outerAfter = await getCurrentTransactionId(dataSource);
+
+        expect(first).toBeTruthy();
+        expect(second).toBeTruthy();
+        expect(first).not.toBe(second);
+        expect(first).not.toBe(outer);
+        expect(second).not.toBe(outer);
+        expect(outerAfter).toBe(outer);
+      });
+    });
+
+    it('keeps a sibling in the transaction while a NOT_SUPPORTED call is in flight', async () => {
+      const notSupportedStarted = signal();
+      const siblingRead = signal();
+
+      await runInTransaction(async () => {
+        const outer = await getCurrentTransactionId(dataSource);
+
+        const [, sibling] = await Promise.all([
+          runInTransaction(
+            async () => {
+              notSupportedStarted.resolve();
+              await siblingRead.promise;
+            },
+            { propagation: Propagation.NOT_SUPPORTED },
+          ),
+          (async () => {
+            await notSupportedStarted.promise;
+            const id = await getCurrentTransactionId(dataSource);
+            siblingRead.resolve();
+            return id;
+          })(),
+        ]);
+
+        expect(sibling).toBe(outer);
+      });
     });
   });
 });

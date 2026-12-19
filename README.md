@@ -1,16 +1,14 @@
-
 # Typeorm Transactional
 [![npm version](http://img.shields.io/npm/v/typeorm-transactional.svg?style=flat)](https://npmjs.org/package/typeorm-transactional "View this project on npm")
 
-## It's a fork of [typeorm-transactional-cls-hooked](https://github.com/odavid/typeorm-transactional-cls-hooked) for new versions of TypeORM.
-
-
 A `Transactional` Method Decorator for [typeorm](http://typeorm.io/) that uses [ALS](https://nodejs.org/api/async_context.html#class-asynclocalstorage) or [cls-hooked](https://www.npmjs.com/package/cls-hooked) to handle and propagate transactions between different repositories and service methods.
 
-See [Changelog](#CHANGELOG.md)
+This project started as a fork of [typeorm-transactional-cls-hooked](https://github.com/odavid/typeorm-transactional-cls-hooked) by Ohad David, reworked for the `DataSource` API of TypeORM 0.3, and is now maintained as a standalone package. Thanks to Ohad and everyone who contributed to the original project.
+
+See [Changelog](CHANGELOG.md)
 
 - [Typeorm Transactional](#typeorm-transactional)
-  - [It's a fork of typeorm-transactional-cls-hooked for new versions of TypeORM.](#its-a-fork-of-typeorm-transactional-cls-hooked-for-new-versions-of-typeorm)
+  - [Compatibility](#compatibility)
   - [Installation](#installation)
   - [Initialization](#initialization)
   - [Usage](#usage)
@@ -20,6 +18,7 @@ See [Changelog](#CHANGELOG.md)
   - [Isolation Levels](#isolation-levels)
   - [Hooks](#hooks)
   - [Unit Test Mocking](#unit-test-mocking)
+  - [Troubleshooting: changes are not rolled back](#troubleshooting-changes-are-not-rolled-back)
   - [API](#api)
     - [Library Options](#library-options)
     - [Transaction Options](#transaction-options)
@@ -31,6 +30,12 @@ See [Changelog](#CHANGELOG.md)
     - [runOnTransactionCommit(cb: Callback): void](#runontransactioncommitcb-callback-void)
     - [runOnTransactionRollback(cb: Callback): void](#runontransactionrollbackcb-callback-void)
     - [runOnTransactionComplete(cb: Callback): void](#runontransactioncompletecb-callback-void)
+
+## Compatibility
+
+- `0.5.x` supports TypeORM `0.3.x`. TypeORM `0.2.x` is not supported, even though the peer dependency range still allows it.
+- TypeORM `1.x` is not officially supported in `0.5.x`. Support for it is planned for `0.6`.
+
 ## Installation
 
 ```shell
@@ -235,12 +240,14 @@ runInTransaction(() => {
 The following propagation options can be specified:
 
 - `MANDATORY` - Support a current transaction, throw an exception if none exists.
-- `NESTED` - Execute within a nested transaction if a current transaction exists, behave like `REQUIRED` else.
+- `NESTED` - Currently behaves exactly like `REQUIRES_NEW`. See the note below.
 - `NEVER` - Execute non-transactionally, throw an exception if a transaction exists.
 - `NOT_SUPPORTED` - Execute non-transactionally, suspend the current transaction if one exists.
 - `REQUIRED` (default behaviour) - Support a current transaction, create a new one if none exists.
 - `REQUIRES_NEW` - Create a new transaction, and suspend the current transaction if one exists.
 - `SUPPORTS` - Support a current transaction, execute non-transactionally if none exists.
+
+> ⚠️ **`NESTED` does not use savepoints.** In `0.5.x`, `NESTED` always opens a new, independent transaction on a separate connection, just like `REQUIRES_NEW`. The inner transaction commits on its own, so if the outer transaction rolls back afterwards, the inner changes stay in the database ([#54](https://github.com/Aliheym/typeorm-transactional/issues/54)). If you need the inner work to be undone together with the outer transaction, use `REQUIRED` instead.
 
 ## Isolation Levels
 
@@ -251,7 +258,7 @@ The following isolation level options can be specified:
 - `REPEATABLE_READ` - A constant indicating that dirty reads and non-repeatable reads are prevented; phantom reads can occur.
 - `SERIALIZABLE` = A constant indicating that dirty reads, non-repeatable reads and phantom reads are prevented.
 
-**NOTE**: If a transaction already exist and a method is decorated with `@Transactional` and `propagation` *does not equal* to `REQUIRES_NEW`, then the declared `isolationLevel` value will *not* be taken into account.
+**NOTE**: If a transaction already exists, the declared `isolationLevel` is only applied when `propagation` is `REQUIRES_NEW` or `NESTED`, because only those start a new transaction. Otherwise it is ignored.
 
 ## Hooks
 
@@ -293,6 +300,44 @@ jest.mock('typeorm-transactional', () => ({
 ```
 Repositories, services, etc. can be mocked as usual.
 
+## Troubleshooting: changes are not rolled back
+
+If `@Transactional()` doesn't roll back your changes, or `runOnTransactionRollback` fires but the data is still in the database, the queries almost always ran on a different connection than the transaction. Turn on TypeORM query logging and check that your queries run between `START TRANSACTION` and `ROLLBACK` on the same connection.
+
+The library makes repositories and the `DataSource` transaction-aware by patching their `manager` property, so it can only help with queries that go through that property at the time they run. These are the common setups where that doesn't happen ([#27](https://github.com/Aliheym/typeorm-transactional/issues/27), [#46](https://github.com/Aliheym/typeorm-transactional/issues/46)):
+
+**Injecting an `EntityManager`, or keeping `dataSource.manager` in a field.** `@InjectEntityManager()` in Nest.js, or code like `this.manager = dataSource.manager` in a constructor, gives you the default, non-transactional manager. Queries made through it never join the current transaction.
+
+```typescript
+// ❌ Not part of the transaction
+constructor(@InjectEntityManager() private readonly manager: EntityManager) {}
+
+// ❌ Not part of the transaction: the manager is read once, outside any transaction
+constructor(private readonly dataSource: DataSource) {
+  this.manager = dataSource.manager;
+}
+
+// ✅ Use repositories, or read `dataSource.manager` each time you need it
+constructor(
+  @InjectRepository(Post) private readonly repository: Repository<Post>,
+  private readonly dataSource: DataSource,
+) {}
+
+@Transactional()
+async createPost(message: string) {
+  await this.repository.save({ message });
+  await this.dataSource.manager.query('...');
+}
+```
+
+**Registering a different `DataSource` than the one your app uses.** `addTransactionalDataSource` only patches the instance you pass to it. In Nest.js, return the result of `addTransactionalDataSource` from `dataSourceFactory`, as in the [example above](#usage), so the module uses that same instance. Creating and registering a `DataSource` somewhere else while `TypeOrmModule` builds its own leaves the module's repositories unpatched.
+
+**Calling `initializeTransactionalContext` too late.** It must run before your data sources and repositories are created. Repositories created before it runs are not patched.
+
+**Using the wrong `connectionName`.** If you registered a data source under a custom name, pass the same name to `@Transactional({ connectionName })`. Otherwise the transaction is opened on the `default` data source.
+
+**Not awaiting queries.** A query that isn't awaited can run after the transaction has already finished, and then runs outside it. Await every query inside a transactional method.
+
 ## API
 
 ### Library Options
@@ -303,7 +348,7 @@ Repositories, services, etc. can be mocked as usual.
   maxHookHandlers?: number
 }
 ```
-- `storageDriver` - Determines which [underlying mechanism](#storage-driver) (like Async Local Storage or cls-hooked) the library should use for handling and propagating transactions. By default, it's `StorageDriver.CLS_HOOKED`.
+- `storageDriver` - Determines which [underlying mechanism](#storage-driver) (like Async Local Storage or cls-hooked) the library should use for handling and propagating transactions. If you don't set it, it's `StorageDriver.CLS_HOOKED`. We recommend `StorageDriver.AUTO`.
 - `maxHookHandlers` - Controls how many hooks (`commit`, `rollback`, `complete`) can be used simultaneously. If you exceed the number of hooks of same type, you get a warning. This is a useful to find possible memory leaks. You can set this options to `0` or `Infinity` to indicate an unlimited number of listeners. By default, it's `10`.
 
 ### Transaction Options
@@ -330,7 +375,7 @@ The possible variants:
 - `CLS_HOOKED` - Utilizes the `cls-hooked` package to provide context storage, supporting both legacy Node.js versions with AsyncWrap for versions below 8.2.1, and using `async_hooks` for later versions.
 - `ASYNC_LOCAL_STORAGE` - Uses the built-in `AsyncLocalStorage` feature, available from Node.js version 16 onwards,
 
-> ⚠️ **WARNING:**  Currently, we use `CLS_HOOKED` by default for backward compatibility. However, in the next major release, this default will be switched to `AUTO`.
+> ⚠️ **WARNING:** If you don't set `storageDriver`, the library uses `CLS_HOOKED` for backward compatibility. We recommend `AUTO`, which uses `AsyncLocalStorage` on Node.js 16 and above. The default will change to `AUTO` in a future release.
 
 ```typescript
 import { StorageDriver } from 'typeorm-transactional'
