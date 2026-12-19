@@ -305,6 +305,8 @@ To circumvent that, we expose three helper methods that allow you to hook into t
 - `runOnTransactionRollback(cb)` takes a callback to be executed after the current transaction rolls back. The callback gets the error that initiated the rollback as a parameter.
 - `runOnTransactionComplete(cb)` takes a callback to be executed at the completion of the current transactional context. If there was an error, it gets passed as an argument.
 
+If a hook throws, the hooks registered after it still run, and the error is then raised as an uncaught exception, as before `0.6.1`. Before `0.6.1`, a throwing hook stopped the hooks after it, including `runOnTransactionComplete` hooks.
+
 
 
 ```typescript
