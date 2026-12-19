@@ -162,6 +162,16 @@ jobs:
         env:
           TEST_STORAGE_DRIVER: ${{ matrix.storageDriver }}
 
+  ci-passed:
+    name: CI passed
+    if: always()
+    needs: [check, tests]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fail if any required job failed or was cancelled
+        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+        run: exit 1
+
   # The npm trusted publisher only allows `npm stage publish`: a release goes
   # live only after a maintainer approves the staged version with 2FA.
   publish:
