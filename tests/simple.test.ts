@@ -591,6 +591,14 @@ describe('Transactional', () => {
     });
   });
 
+  describe('Missing data source', () => {
+    it('names addTransactionalDataSource in the error', () => {
+      expect(() =>
+        runInTransaction(async () => undefined, { connectionName: 'not-registered' }),
+      ).toThrowError('please call addTransactionalDataSource() before application start.');
+    });
+  });
+
   describe('Isolation', () => {
     it('should read the most recent committed rows when using READ COMMITTED isolation level', async () => {
       await runInTransaction(
@@ -628,14 +636,6 @@ describe('Transactional', () => {
         },
         { isolationLevel: IsolationLevel.REPEATABLE_READ },
       );
-    });
-  });
-
-  describe('Missing data source', () => {
-    it('names addTransactionalDataSource in the error', () => {
-      expect(() =>
-        runInTransaction(async () => undefined, { connectionName: 'not-registered' }),
-      ).toThrowError('please call addTransactionalDataSource() before application start.');
     });
   });
 });
