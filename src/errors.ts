@@ -115,14 +115,18 @@ export class UnfinishedSavepointError extends TransactionalError {
   }
 }
 
+const unexpectedRollbackMessages = {
+  failedCall:
+    "The transaction was rolled back because a transactional call inside it failed and its error was caught. To carry on after an inner failure, give the inner call propagation 'nested', list the error in noRollbackFor, or mark a read-only inner call with readOnly: true.",
+  failedStatement:
+    "The transaction was rolled back because a statement inside it failed and its error was caught: the database had already aborted the transaction, so it could not commit. To carry on after a failed statement, run it in a call with propagation 'nested'.",
+};
+
 export class UnexpectedRollbackError extends TransactionalError {
   readonly code = 'TRANSACTIONAL_UNEXPECTED_ROLLBACK';
 
-  constructor(cause: unknown) {
-    super(
-      "The transaction was rolled back because a transactional call inside it failed and its error was caught. To carry on after an inner failure, give the inner call propagation 'nested', list the error in noRollbackFor, or mark a read-only inner call with readOnly: true.",
-      { cause },
-    );
+  constructor(cause: unknown, failed: keyof typeof unexpectedRollbackMessages = 'failedCall') {
+    super(unexpectedRollbackMessages[failed], { cause });
   }
 }
 

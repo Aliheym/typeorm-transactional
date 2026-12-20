@@ -1,6 +1,7 @@
 import { describe, expect } from 'vitest';
 import { database } from './support/database';
 import { added, change, same, scenario } from './support/intent';
+import { nextMacrotask } from './support/latch';
 import { useLedger } from './support/ledger';
 import {
   Abort,
@@ -13,7 +14,7 @@ import {
 } from './support/outcomes';
 import { byVersion, forVersion, type Propagation, subject } from './support/subject';
 
-const { runInTransaction, afterCommit } = subject;
+const { runInTransaction, afterCommit, afterRollback } = subject;
 
 const ledger = useLedger();
 
@@ -413,6 +414,91 @@ describe('rollback-only exemptions and scopes', () => {
       expect(await ledger.committedLabels()).toEqual([]);
       await runInTransaction(() => ledger.write('next'));
       expect(await ledger.committedLabels()).toEqual(['next']);
+    },
+  );
+});
+
+const settled = (outcome: Promise<unknown>) =>
+  outcome.then(
+    (value) => ({ resolved: value }),
+    (error: unknown) => ({ rejected: (error as Error).name }),
+  );
+
+describe('a statement fails and the function itself catches the error (Postgres)', () => {
+  scenario(
+    'O22',
+    'a caught duplicate-key error as the last statement never reports a commit that did not happen',
+    added('§6'),
+    async () => {
+      const events: string[] = [];
+
+      const outcome = await settled(
+        runInTransaction(async () => {
+          afterCommit(() => void events.push('commit'));
+          afterRollback(() => void events.push('rollback'));
+          await ledger.write('order');
+          await swallow(ledger.write('order'));
+          return 'done';
+        }),
+      );
+      await nextMacrotask();
+
+      expect({ outcome, events, committed: await ledger.committedLabels() }).toEqual({
+        outcome: { rejected: 'UnexpectedRollbackError' },
+        events: ['rollback'],
+        committed: [],
+      });
+    },
+  );
+
+  scenario(
+    'O23',
+    'a caught database error from a plain query, with no later query, never reports a commit that did not happen',
+    added('§6'),
+    async () => {
+      const events: string[] = [];
+
+      const outcome = await settled(
+        runInTransaction(async () => {
+          afterCommit(() => void events.push('commit'));
+          afterRollback(() => void events.push('rollback'));
+          await ledger.write('order');
+          await swallow(ledger.failWithDatabaseError());
+          return 'done';
+        }),
+      );
+      await nextMacrotask();
+
+      expect({ outcome, events, committed: await ledger.committedLabels() }).toEqual({
+        outcome: { rejected: 'UnexpectedRollbackError' },
+        events: ['rollback'],
+        committed: [],
+      });
+    },
+  );
+
+  scenario(
+    'O24',
+    'the same caught error inside a NESTED call leaves the outer able to commit',
+    added('§6'),
+    async () => {
+      const events: string[] = [];
+
+      const outcome = await settled(
+        runInTransaction(async () => {
+          afterCommit(() => void events.push('commit'));
+          await ledger.write('order');
+          await swallow(runInTransaction(() => ledger.write('order'), { propagation: 'nested' }));
+          return 'done';
+        }),
+      );
+      await nextMacrotask();
+
+      expect({ outcome, events, committed: await ledger.committedLabels() }).toEqual({
+        outcome: { resolved: 'done' },
+        events: ['commit'],
+        committed: ['order'],
+      });
     },
   );
 });
