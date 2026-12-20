@@ -122,7 +122,7 @@ export class Transaction implements RollbackUnit {
 
   private connect(dataSource: DataSource, createQueryRunner: CreateQueryRunner) {
     const settings = this.settingsFor(dataSource);
-    const usesReplica = settings.replica && dataSource.driver.isReplicated;
+    const usesReplica = settings.replica && settings.readOnly && dataSource.driver.isReplicated;
     const runner = createQueryRunner(usesReplica ? 'slave' : 'master');
 
     const connection = new TransactionConnection(this, dataSource, runner, settings);
