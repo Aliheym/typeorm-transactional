@@ -58,6 +58,7 @@ export interface Dialect {
   readOnlyStatements: ReadOnlyStatements | undefined;
   defaultIsolationLevel: IsolationLevel | undefined;
   sharesOneQueryRunner: boolean;
+  abortsOnFailedStatement: boolean;
 }
 
 const dialects = new WeakMap<DataSource, Dialect>();
@@ -71,6 +72,7 @@ const describeDialect = (dataSource: DataSource): Dialect => {
     readOnlyStatements: readOnlyStatementsByFamily[family],
     defaultIsolationLevel: defaultIsolationLevelOf(type, family),
     sharesOneQueryRunner: family === 'sqlite',
+    abortsOnFailedStatement: family === 'postgres',
   };
 };
 

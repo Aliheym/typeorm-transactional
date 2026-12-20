@@ -13,6 +13,7 @@ import {
   ParallelSavepointError,
   SingleConnectionError,
   TransactionBeginError,
+  UnexpectedRollbackError,
   UnfinishedSavepointError,
 } from './errors';
 import { assertJoinableIsolation } from './isolation';
@@ -65,6 +66,7 @@ export class TransactionConnection {
   private began: Promise<void> | undefined;
   holdsConnection = false;
   private ownLevel = 1;
+  private firstFailedStatement: { error: unknown } | undefined;
   private endTurn = ignore;
 
   constructor(
@@ -101,8 +103,18 @@ export class TransactionConnection {
       await this.enter();
       this.savepoints.assertCallerIsInsideOpenSavepoints();
 
-      const runOnRunner = this.runner[method] as AnyMethod;
-      return runOnRunner.apply(this.runner, args);
+      return this.runOnRunner(method, args);
+    });
+  }
+
+  private runOnRunner(method: 'query' | 'stream', args: unknown[]) {
+    const runOnRunner = this.runner[method] as AnyMethod;
+    const result = runOnRunner.apply(this.runner, args) as Promise<unknown>;
+    if (!this.dialect.abortsOnFailedStatement) return result;
+
+    return result.catch((error: unknown) => {
+      this.firstFailedStatement ??= { error };
+      throw error;
     });
   }
 
@@ -229,10 +241,22 @@ export class TransactionConnection {
 
     try {
       this.assertSavepointsUsedInOrder();
+      await this.assertNotAbortedByFailedStatement();
       await this.runner.commitTransaction();
     } catch (error) {
       await this.rollbackEverything().catch(ignore);
       throw error;
+    }
+  }
+
+  private async assertNotAbortedByFailedStatement() {
+    const failed = this.firstFailedStatement;
+    if (!failed) return;
+
+    try {
+      await this.runner.query('SELECT 1');
+    } catch {
+      throw new UnexpectedRollbackError(failed.error, 'failedStatement');
     }
   }
 
