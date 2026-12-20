@@ -69,4 +69,5 @@ export const subject: Subject = {
   },
   afterRollback: runOnTransactionRollback,
   afterCompletion: runOnTransactionComplete,
+  currentTransaction: () => notIn06('currentTransaction'),
 };

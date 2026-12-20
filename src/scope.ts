@@ -141,6 +141,15 @@ export const innermostUnit = (scope: Scope | undefined): RollbackUnit | undefine
   }
 };
 
+export const ownUnit = (scope: Scope | undefined): RollbackUnit | undefined => {
+  if (scope?.kind === 'nested') return scope.layer;
+
+  const ownsLiveWrapper = scope?.kind === 'transaction' && !isUnusedWrapper(scope);
+  if (!ownsLiveWrapper) return undefined;
+
+  return scope.transaction;
+};
+
 export const innermostUnitOn = (
   scope: Scope | undefined,
   dataSource: DataSource,
@@ -152,6 +161,19 @@ export const innermostUnitOn = (
   const [innermostLayer] = savepointLayersFor(scope, transaction, dataSource);
 
   return innermostLayer ?? transaction;
+};
+
+export const liveUnitOn = (
+  scope: Scope | undefined,
+  dataSource: DataSource | undefined,
+  acceptUnclaimed: boolean,
+): RollbackUnit | undefined => {
+  const unit = dataSource
+    ? innermostUnitOn(scope, dataSource, acceptUnclaimed)
+    : innermostUnit(scope);
+  if (unit?.isFinished) return undefined;
+
+  return unit;
 };
 
 export const isInsideLayer = (scope: Scope | undefined, layer: SavepointLayer) => {

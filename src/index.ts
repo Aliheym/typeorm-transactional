@@ -1,4 +1,6 @@
+export { type CurrentTransaction, currentTransaction } from './current-transaction';
 export {
+  AmbiguousDataSourceError,
   type AnyTransactionalError,
   CrossDatabaseError,
   DataSourceNameTakenError,
@@ -7,6 +9,7 @@ export {
   isTransactionalError,
   NoScopeError,
   ParallelSavepointError,
+  RollbackRequestedError,
   SingleConnectionError,
   TransactionAlreadyFinishedError,
   TransactionalError,

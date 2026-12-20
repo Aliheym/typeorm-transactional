@@ -6,7 +6,12 @@ import { CrossDatabaseError, TransactionAlreadyFinishedError } from './errors';
 import { HookCollection } from './hook-collection';
 import type { IsolationLevel, TransactionDefaults, TransactionOptions } from './options';
 import { defaultsOf, describeDataSource, soleImplicitDataSource } from './registry';
-import { markRollbackOnly, type RollbackOnly, type RollbackUnit } from './rollback-unit';
+import {
+  markRollbackOnly,
+  type RollbackOnly,
+  type RollbackUnit,
+  requestRollback,
+} from './rollback-unit';
 
 export type Outcome = 'commit' | 'rollback';
 
@@ -96,6 +101,10 @@ export class Transaction implements RollbackUnit {
 
   markRollbackOnly(cause: unknown) {
     markRollbackOnly(this, cause);
+  }
+
+  requestRollback() {
+    requestRollback(this);
   }
 
   assertNotFinished() {
