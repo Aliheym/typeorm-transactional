@@ -10,6 +10,7 @@ export interface RollbackUnit {
   readonly transaction: Transaction;
   readonly hooks: HookCollection;
   readonly rollbackOnly: RollbackOnly | undefined;
+  readonly isFinished: boolean;
   markRollbackOnly(cause: unknown): void;
 }
 

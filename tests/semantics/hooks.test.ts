@@ -330,6 +330,82 @@ describe('hook errors', () => {
   );
 });
 
+describe('hooks registered too late', () => {
+  scenario(
+    'H32',
+    'a hook registered by fire-and-forget work after the transaction finished throws instead of being dropped',
+    added('§7'),
+    async () => {
+      let lateRegistration: Promise<unknown> | undefined;
+      const caught = (error: unknown) => error;
+
+      await runInTransaction(async () => {
+        lateRegistration = nextMacrotask()
+          .then(() => afterCommit(() => undefined))
+          .catch(caught);
+      });
+
+      expect(await lateRegistration).toMatchObject({
+        code: 'TRANSACTIONAL_ALREADY_FINISHED',
+      });
+    },
+  );
+
+  scenario(
+    'H33',
+    'a hook registered after a nested call finished throws instead of being dropped',
+    added('§7'),
+    async () => {
+      let lateRegistration: Promise<unknown> | undefined;
+      const caught = (error: unknown) => error;
+
+      await runInTransaction(async () => {
+        await runInTransaction(
+          async () => {
+            lateRegistration = nextMacrotask()
+              .then(() => afterCommit(() => undefined))
+              .catch(caught);
+          },
+          { propagation: 'nested' },
+        );
+        await nextMacrotask();
+      });
+
+      expect(await lateRegistration).toMatchObject({
+        code: 'TRANSACTIONAL_ALREADY_FINISHED',
+      });
+    },
+  );
+  scenario(
+    'H34',
+    'a transaction started by work that outlives a nested call runs its own hooks',
+    added('§7'),
+    async () => {
+      let lateCall: Promise<unknown> | undefined;
+      let committed = false;
+
+      await runInTransaction(async () => {
+        await runInTransaction(
+          async () => {
+            lateCall = nextMacrotask().then(() =>
+              runInTransaction(async () => {
+                afterCommit(() => {
+                  committed = true;
+                });
+              }),
+            );
+          },
+          { propagation: 'nested' },
+        );
+        await nextMacrotask();
+        await lateCall;
+      });
+
+      expect(committed).toBe(true);
+    },
+  );
+});
+
 describe('beforeCommit vetoes', () => {
   scenario(
     'H26',

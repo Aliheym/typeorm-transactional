@@ -1,5 +1,6 @@
 import type { DataSource } from 'typeorm';
 
+import { TransactionAlreadyFinishedError } from './errors';
 import type { HookCollection } from './hook-collection';
 import type { RollbackUnit } from './rollback-unit';
 import type { SavepointLayer } from './savepoint-layer';
@@ -179,5 +180,8 @@ export const enclosingTransactionHolds = (
 export const innermostHooks = (scope: Scope | undefined): HookCollection | undefined => {
   if (scope?.kind === 'suspended') return scope.hooks;
 
-  return innermostUnit(scope)?.hooks;
+  const unit = innermostUnit(scope);
+  if (unit?.isFinished) throw new TransactionAlreadyFinishedError();
+
+  return unit?.hooks;
 };
