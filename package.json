@@ -83,7 +83,7 @@
     "publint": "^0.3.25",
     "reflect-metadata": "^0.2.2",
     "semver": "^7.8.6",
-    "typeorm": "0.3.10",
+    "typeorm": "0.3.31",
     "typeorm-transactional-0.6": "npm:typeorm-transactional@0.6.0",
     "typescript": "7.1.2",
     "vitest": "^5.1.2"
