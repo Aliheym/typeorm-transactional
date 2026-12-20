@@ -121,7 +121,6 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Install TypeORM ${{ matrix.typeorm }}
-        if: matrix.typeorm != '0.3.10'
         run: pnpm add --save-dev "typeorm@${{ matrix.typeorm }}"
 
       - name: Show versions
