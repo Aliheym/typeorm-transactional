@@ -20,6 +20,7 @@ export {
   UnfinishedSavepointError,
   UnknownDataSourceError,
   UnsupportedDataSourceError,
+  UnsupportedReturnValueError,
 } from './errors';
 export type { Completion } from './hook-collection';
 export {
@@ -41,3 +42,11 @@ export {
 } from './options';
 export { runInTransaction } from './run-in-transaction';
 export { disableTransactional, enableTransactional } from './setup';
+export {
+  SkipTransactional,
+  type SkipTransactionalDecorator,
+  Transactional,
+  type TransactionalDecorator,
+  type TransactionalOptions,
+} from './transactional';
+export { wrapInTransaction } from './wrap-in-transaction';

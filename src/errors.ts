@@ -146,6 +146,16 @@ export class NoScopeError extends TransactionalError {
   }
 }
 
+export class UnsupportedReturnValueError extends TransactionalError {
+  readonly code = 'TRANSACTIONAL_UNSUPPORTED_RETURN_VALUE';
+
+  constructor(readonly methodName: string) {
+    super(
+      `${methodName}() returned an Observable or a readable stream, which runs after its transaction has already ended. Return a promise instead, for example with lastValueFrom() from rxjs or finished() from node:stream/promises.`,
+    );
+  }
+}
+
 export class TransactionNotAllowedError extends TransactionalError {
   readonly code = 'TRANSACTIONAL_NOT_ALLOWED';
 
@@ -214,6 +224,7 @@ export type AnyTransactionalError =
   | UnexpectedRollbackError
   | TransactionRequiredError
   | NoScopeError
+  | UnsupportedReturnValueError
   | TransactionNotAllowedError
   | ParallelSavepointError
   | SingleConnectionError

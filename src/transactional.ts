@@ -1,0 +1,194 @@
+import type { DataSourceReference, TransactionOptions } from './options';
+import { assertValidOptions } from './validate-options';
+import { type AnyMethod, type PromiseFunction, wrapMethod } from './wrap-in-transaction';
+
+export interface TransactionalOptions extends TransactionOptions {
+  exclude?: readonly (string | symbol)[];
+}
+
+type AnyClass = abstract new (...args: never[]) => unknown;
+
+export interface TransactionalDecorator {
+  <C extends AnyClass>(target: C): void;
+  <C extends AnyClass>(target: C, context: ClassDecoratorContext<C>): void;
+  <F extends PromiseFunction>(
+    target: object,
+    key: string | symbol,
+    descriptor: TypedPropertyDescriptor<F>,
+  ): void;
+  <F extends PromiseFunction>(target: F, context: ClassMethodDecoratorContext): F;
+}
+
+export interface SkipTransactionalDecorator {
+  <F extends AnyMethod>(
+    target: object,
+    key: string | symbol,
+    descriptor: TypedPropertyDescriptor<F>,
+  ): void;
+  <F extends AnyMethod>(target: F, context: ClassMethodDecoratorContext): void;
+}
+
+interface Member {
+  method: AnyMethod;
+  key: string | symbol;
+  prototype?: object;
+}
+
+type DecoratedMember = (member: Member) => AnyMethod;
+
+type DecoratedClass = (prototype: object) => void;
+
+const nestLifecycleMethods: ReadonlySet<string | symbol> = new Set([
+  'onModuleInit',
+  'onApplicationBootstrap',
+  'onModuleDestroy',
+  'beforeApplicationShutdown',
+  'onApplicationShutdown',
+]);
+
+const methodsDecoratedOnTheirOwn = new WeakSet<object>();
+
+const keysDecoratedOnTheirOwn = new WeakMap<object, Set<string | symbol>>();
+
+const markDecoratedOnItsOwn = ({ method, key, prototype }: Member) => {
+  if (!prototype) return methodsDecoratedOnTheirOwn.add(method);
+
+  const keys = keysDecoratedOnTheirOwn.get(prototype) ?? new Set();
+  keys.add(key);
+  keysDecoratedOnTheirOwn.set(prototype, keys);
+};
+
+const isDecoratedOnItsOwn = (prototype: object, key: string | symbol, method: object) => {
+  const markedByKey = keysDecoratedOnTheirOwn.get(prototype)?.has(key) ?? false;
+
+  return markedByKey || methodsDecoratedOnTheirOwn.has(method);
+};
+
+interface MetadataReflect {
+  getOwnMetadataKeys?: (target: object) => unknown[];
+  getOwnMetadata?: (key: unknown, target: object) => unknown;
+  defineMetadata?: (key: unknown, value: unknown, target: object) => void;
+}
+
+const copyMetadata = (from: object, to: object) => {
+  const { getOwnMetadataKeys, getOwnMetadata, defineMetadata } = Reflect as MetadataReflect;
+  const hasReflectMetadata = getOwnMetadataKeys && getOwnMetadata && defineMetadata;
+  if (!hasReflectMetadata) return;
+
+  for (const key of getOwnMetadataKeys(from)) {
+    defineMetadata(key, getOwnMetadata(key, from), to);
+  }
+};
+
+const wrapKeepingMetadata = (method: AnyMethod, options: TransactionOptions) => {
+  const wrapped = wrapMethod(method, options);
+  copyMetadata(method, wrapped);
+
+  return wrapped;
+};
+
+const wrapDecorated = (member: Member, options: TransactionOptions) => {
+  const wrapped = wrapKeepingMetadata(member.method, options);
+  markDecoratedOnItsOwn({ ...member, method: wrapped });
+
+  return wrapped;
+};
+
+const isExcluded = (key: string | symbol, exclude: readonly (string | symbol)[]) =>
+  key === 'constructor' || nestLifecycleMethods.has(key) || exclude.includes(key);
+
+const wrapOwnMethods = (
+  prototype: object,
+  options: TransactionOptions,
+  exclude: readonly (string | symbol)[],
+) => {
+  for (const key of Reflect.ownKeys(prototype)) {
+    const descriptor = Object.getOwnPropertyDescriptor(prototype, key) as PropertyDescriptor;
+    const method: unknown = descriptor.value;
+    if (typeof method !== 'function' || isExcluded(key, exclude)) continue;
+
+    if (isDecoratedOnItsOwn(prototype, key, method)) continue;
+
+    const wrapped = wrapKeepingMetadata(method as AnyMethod, options);
+    Object.defineProperty(prototype, key, { ...descriptor, value: wrapped });
+  }
+};
+
+const isStandardContext = (context: unknown): context is DecoratorContext =>
+  typeof context === 'object' && context !== null && 'kind' in context;
+
+const decorateLegacyMethod = (
+  onMember: DecoratedMember,
+  prototype: object,
+  key: string | symbol,
+  descriptor: PropertyDescriptor,
+) => {
+  const isMethod = typeof descriptor.value === 'function';
+  if (isMethod) descriptor.value = onMember({ method: descriptor.value, key, prototype });
+};
+
+const decorator = (onMember: DecoratedMember, onClass: DecoratedClass) =>
+  ((target: unknown, context?: unknown, descriptor?: PropertyDescriptor) => {
+    if (descriptor) {
+      return decorateLegacyMethod(
+        onMember,
+        target as object,
+        context as string | symbol,
+        descriptor,
+      );
+    }
+
+    const isStandard = isStandardContext(context);
+    if (isStandard && context.kind === 'method') {
+      return onMember({ method: target as AnyMethod, key: context.name });
+    }
+
+    const isClass = !isStandard || context.kind === 'class';
+    if (isClass) onClass((target as AnyClass).prototype);
+
+    return undefined;
+  }) as never;
+
+const isDataSourceReference = (
+  value: DataSourceReference | TransactionalOptions,
+): value is DataSourceReference => typeof value === 'string' || 'createQueryRunner' in value;
+
+const optionsOf = (
+  first: DataSourceReference | TransactionalOptions | undefined,
+  second: Omit<TransactionalOptions, 'dataSource'>,
+): TransactionalOptions => {
+  if (first === undefined) return second;
+
+  if (isDataSourceReference(first)) return { ...second, dataSource: first };
+
+  return first;
+};
+
+export function Transactional(options?: TransactionalOptions): TransactionalDecorator;
+export function Transactional(
+  dataSource: DataSourceReference,
+  options?: Omit<TransactionalOptions, 'dataSource'>,
+): TransactionalDecorator;
+export function Transactional(
+  first?: DataSourceReference | TransactionalOptions,
+  second: Omit<TransactionalOptions, 'dataSource'> = {},
+): TransactionalDecorator {
+  const options = optionsOf(first, second);
+  assertValidOptions(options);
+
+  const { exclude = [], ...methodOptions } = options;
+  const onMember = (member: Member) => wrapDecorated(member, methodOptions);
+  const onClass = (prototype: object) => wrapOwnMethods(prototype, methodOptions, exclude);
+
+  return decorator(onMember, onClass);
+}
+
+export const SkipTransactional = (): SkipTransactionalDecorator => {
+  const onMember = (member: Member) => {
+    markDecoratedOnItsOwn(member);
+
+    return member.method;
+  };
+
+  return decorator(onMember, () => undefined);
+};
