@@ -288,6 +288,7 @@ describe('concurrent transactions', () => {
             siblingTried.open();
           }
         })();
+        const siblingSettled = siblingOutcome.catch(() => undefined);
 
         await swallowAbort(
           runWith('nested', async () => {
@@ -297,7 +298,7 @@ describe('concurrent transactions', () => {
             throw new Abort();
           }),
         );
-        await siblingOutcome.catch(() => undefined);
+        await siblingSettled;
       });
 
       await expectTransactionalError(siblingOutcome as Promise<unknown>, 'ParallelSavepointError');
@@ -331,9 +332,10 @@ describe('concurrent transactions', () => {
             siblingTried.open();
           }
         })();
+        const siblingSettled = siblingOutcome.catch(() => undefined);
 
         await swallowAbort(first);
-        await siblingOutcome.catch(() => undefined);
+        await siblingSettled;
       });
 
       await expectTransactionalError(siblingOutcome as Promise<unknown>, 'ParallelSavepointError');
@@ -359,6 +361,7 @@ describe('concurrent transactions', () => {
             siblingTried.open();
           }
         })();
+        const siblingSettled = siblingOutcome.catch(() => undefined);
 
         await swallowAbort(
           runWith('nested', () =>
@@ -370,7 +373,7 @@ describe('concurrent transactions', () => {
             }),
           ),
         );
-        await siblingOutcome.catch(() => undefined);
+        await siblingSettled;
       });
 
       await expectTransactionalError(siblingOutcome as Promise<unknown>, 'ParallelSavepointError');
