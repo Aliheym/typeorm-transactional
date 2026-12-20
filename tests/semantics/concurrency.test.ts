@@ -423,4 +423,29 @@ describe('concurrent transactions', () => {
       expect((await ledger.committedLabels()).sort()).toEqual(['background', 'outer']);
     },
   );
+
+  scenario(
+    'C18',
+    'nested, supports and mandatory calls started by work that outlived its transaction act as if there were no outer',
+    added('§6'),
+    async () => {
+      let background: Promise<unknown> | undefined;
+
+      await runInTransaction(async () => {
+        await ledger.write('outer');
+        background = (async () => {
+          await nextMacrotask();
+          await runWith('nested', () => ledger.write('nested'));
+          await runWith('supports', () => ledger.write('supports'));
+          await expectTransactionalError(
+            runWith('mandatory', () => ledger.write('mandatory')),
+            'TransactionRequiredError',
+          );
+        })();
+      });
+      await background;
+
+      expect((await ledger.committedLabels()).sort()).toEqual(['nested', 'outer', 'supports']);
+    },
+  );
 });

@@ -1,5 +1,11 @@
 import { basename } from 'node:path';
-import { DataSource, EntitySchema, type Repository } from 'typeorm';
+import {
+  DataSource,
+  EntitySchema,
+  type EntitySubscriberInterface,
+  EventSubscriber,
+  type Repository,
+} from 'typeorm';
 import { afterAll, beforeAll, beforeEach, expect } from 'vitest';
 
 import { database, type Observer } from './database';
@@ -25,6 +31,25 @@ const createCustomRepository = (repository: Repository<Entry>) =>
       return this.insert({ label });
     },
   });
+
+export class SubscriberFailure extends Error {}
+
+let failingTransactionStarts = 0;
+
+export const failNextTransactionStart = () => {
+  failingTransactionStarts += 1;
+};
+
+class FailingTransactionStartSubscriber implements EntitySubscriberInterface {
+  afterTransactionStart() {
+    if (failingTransactionStarts === 0) return;
+
+    failingTransactionStarts -= 1;
+    throw new SubscriberFailure();
+  }
+}
+
+EventSubscriber()(FailingTransactionStartSubscriber);
 
 type CustomEntryRepository = ReturnType<typeof createCustomRepository>;
 
@@ -58,6 +83,7 @@ export const useLedgers = <Name extends string>(...names: Name[]) => {
       const dataSource = new DataSource({
         ...database.dataSourceOptions(databaseName),
         entities: [EntrySchema],
+        subscribers: [FailingTransactionStartSubscriber],
         synchronize: true,
       });
       await dataSource.initialize();

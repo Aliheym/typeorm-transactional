@@ -161,7 +161,7 @@ export const isInsideLayer = (scope: Scope | undefined, layer: SavepointLayer) =
 
 export const enclosingTransactionHolds = (
   scope: Scope | undefined,
-  own: Transaction,
+  own: Transaction | undefined,
   dataSource: DataSource,
 ) => {
   for (let current = scope; current; current = current.outer) {
