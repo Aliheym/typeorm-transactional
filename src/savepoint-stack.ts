@@ -90,6 +90,9 @@ export class SavepointStack {
 
     try {
       await this.endInnermost(outcome);
+    } catch (error) {
+      await rollbackDownTo(this.runner, savepoint.level).catch(keepOriginalError);
+      throw error;
     } finally {
       this.forgetEnded();
     }

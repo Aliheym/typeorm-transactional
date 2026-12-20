@@ -1,31 +1,48 @@
 import type { Readable } from 'node:stream';
 
-const isReadable = (value: unknown): value is Readable => {
+import type { Outcome } from './transaction';
+
+interface WatchedStream {
+  readonly openedAtLevel: number;
+  readonly closed: Promise<void>;
+}
+
+export const isReadable = (value: unknown): value is Readable => {
   const candidate = value as Partial<Readable> | undefined;
 
   return typeof candidate?.destroy === 'function' && typeof candidate.once === 'function';
 };
 
-const isUnread = (stream: Readable) => !stream.readableEnded && !stream.destroyed;
+const isOpen = (stream: Readable) => !stream.readableEnded && !stream.destroyed;
+
+const hasReader = (stream: Readable) =>
+  stream.listenerCount('data') > 0 || stream.listenerCount('readable') > 0;
+
+const isUnread = (stream: Readable) => isOpen(stream) && !hasReader(stream);
 
 export class OpenStreams {
-  private readonly streams = new Set<Readable>();
+  private readonly streams = new Map<Readable, WatchedStream>();
 
-  watch(value: unknown) {
-    if (!isReadable(value)) return;
-
-    this.streams.add(value);
-    value.once('close', () => this.streams.delete(value));
+  watch(stream: Readable, openedAtLevel: number) {
+    const closed = new Promise<void>((resolve) => {
+      stream.once('close', () => {
+        this.streams.delete(stream);
+        resolve();
+      });
+    });
+    this.streams.set(stream, { openedAtLevel, closed });
   }
 
-  destroyUnread() {
+  async closeOpenedFrom(level: number, outcome: Outcome) {
     if (this.streams.size === 0) return false;
 
-    const unread = [...this.streams].filter(isUnread);
-    this.streams.clear();
+    const watched = [...this.streams].filter(([, { openedAtLevel }]) => openedAtLevel >= level);
+    const streams = watched.map(([stream]) => stream);
+    const toDestroy = outcome === 'commit' ? streams.filter(isUnread) : streams;
+    for (const stream of toDestroy) stream.destroy();
 
-    for (const stream of unread) stream.destroy();
+    await Promise.all(watched.map(([, { closed }]) => closed));
 
-    return unread.length > 0;
+    return outcome === 'commit' && toDestroy.length > 0;
   }
 }
