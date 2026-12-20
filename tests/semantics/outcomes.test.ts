@@ -501,4 +501,53 @@ describe('a statement fails and the function itself catches the error (Postgres)
       });
     },
   );
+  scenario(
+    'O25',
+    'a NESTED call that catches its own failed statement rejects, and the outer transaction still commits',
+    added('§6'),
+    async () => {
+      const catchOwnFailure = async () => {
+        await ledger.write('2 inner');
+        await swallow(ledger.failWithDatabaseError());
+      };
+
+      const outcome = await settled(
+        runInTransaction(async () => {
+          await ledger.write('1 before');
+          await swallow(runInTransaction(catchOwnFailure, { propagation: 'nested' }));
+          await ledger.write('3 after');
+          return 'done';
+        }),
+      );
+
+      expect({ outcome, committed: await ledger.committedLabels() }).toEqual({
+        outcome: { resolved: 'done' },
+        committed: ['1 before', '3 after'],
+      });
+    },
+  );
+
+  scenario(
+    'O26',
+    'the same inside dataSource.transaction() within a transaction',
+    added('§6'),
+    async () => {
+      const catchOwnFailure = () =>
+        ledger.dataSource.transaction(() => swallow(ledger.failWithDatabaseError()));
+
+      const outcome = await settled(
+        runInTransaction(async () => {
+          await ledger.write('1 before');
+          await swallow(catchOwnFailure());
+          await ledger.write('3 after');
+          return 'done';
+        }),
+      );
+
+      expect({ outcome, committed: await ledger.committedLabels() }).toEqual({
+        outcome: { resolved: 'done' },
+        committed: ['1 before', '3 after'],
+      });
+    },
+  );
 });

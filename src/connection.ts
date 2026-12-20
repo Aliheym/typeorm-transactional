@@ -107,7 +107,7 @@ export class TransactionConnection {
       this.savepoints.assertCallerIsInsideOpenSavepoints();
 
       const result = await this.runOnRunner(method, args);
-      if (method === 'stream') this.openStreams.watch(result);
+      if (method === 'stream') this.openStreams.watch(result, transactionDepthOf(this.runner));
 
       return result;
     });
@@ -150,7 +150,15 @@ export class TransactionConnection {
   async endLayerSavepoint(savepoint: Savepoint, outcome: Outcome) {
     await this.settleInFlight();
 
-    await this.endSavepoint(savepoint, outcome);
+    const leftStreamsUnread = await this.openStreams.closeOpenedFrom(savepoint.level, outcome);
+    if (!leftStreamsUnread) return this.endSavepoint(savepoint, outcome);
+
+    await this.endSavepoint(savepoint, 'rollback');
+    throw this.streamLeftOpenError();
+  }
+
+  private streamLeftOpenError() {
+    return new StreamLeftOpenError(describeDataSource(this.dataSource));
   }
 
   private async track<T>(work: () => Promise<T>): Promise<T> {
@@ -243,12 +251,12 @@ export class TransactionConnection {
   }
 
   private async finishTransaction(outcome: Outcome) {
-    const leftStreamsOpen = this.openStreams.destroyUnread();
+    const leftStreamsUnread = await this.openStreams.closeOpenedFrom(this.ownLevel, outcome);
     if (outcome === 'rollback') return this.rollbackEverything();
 
-    if (leftStreamsOpen) {
+    if (leftStreamsUnread) {
       await this.rollbackEverything();
-      throw new StreamLeftOpenError(describeDataSource(this.dataSource));
+      throw this.streamLeftOpenError();
     }
 
     try {
