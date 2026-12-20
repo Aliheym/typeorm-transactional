@@ -7,6 +7,11 @@ export class Abort extends Error {}
 
 export const swallow = (promise: Promise<unknown>) => promise.catch(() => undefined);
 
+export const swallowAbort = (outcome: Promise<unknown>) =>
+  outcome.catch((error: unknown) => {
+    if (!(error instanceof Abort)) throw error;
+  });
+
 export const runWith = (propagation: Propagation, body: () => Promise<unknown>) =>
   subject.runInTransaction(body, { propagation });
 

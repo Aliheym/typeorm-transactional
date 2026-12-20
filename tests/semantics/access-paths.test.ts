@@ -1,7 +1,12 @@
 import { describe, expect } from 'vitest';
 
 import { added, change, same, scenario } from './support/intent';
-import { failNextTransactionStart, SubscriberFailure, useLedgers } from './support/ledger';
+import {
+  failNextTransactionRollback,
+  failNextTransactionStart,
+  SubscriberFailure,
+  useLedgers,
+} from './support/ledger';
 import { Abort, expectToAbort, expectTransactionalError, swallow } from './support/outcomes';
 import { byVersion, forVersion, subject } from './support/subject';
 
@@ -487,6 +492,24 @@ describe('ways of reaching the database inside a transaction', () => {
       });
 
       expect(await ledger.committedLabels()).toEqual(['outer']);
+    },
+  );
+
+  scenario(
+    'A32',
+    'when undoing a failed savepoint also fails, the caller still gets the original error',
+    added('§5'),
+    async () => {
+      const outcome = runInTransaction(async () => {
+        await ledger.write('outer');
+        failNextTransactionStart();
+        failNextTransactionRollback();
+        await ledger.dataSource.transaction((manager) =>
+          manager.insert('Entry', { label: 'inner' }),
+        );
+      });
+
+      await expect(outcome).rejects.toMatchObject({ message: 'start' });
     },
   );
 });
