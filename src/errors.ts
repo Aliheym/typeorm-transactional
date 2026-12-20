@@ -115,6 +115,16 @@ export class UnfinishedSavepointError extends TransactionalError {
   }
 }
 
+export class StreamLeftOpenError extends TransactionalError {
+  readonly code = 'TRANSACTIONAL_STREAM_LEFT_OPEN';
+
+  constructor(readonly dataSource: string) {
+    super(
+      `A query stream on ${dataSource} was still unread when its transactional call finished, so the stream was destroyed and the transaction rolled back. Read the stream inside the call, or return it from a call with propagation 'notSupported' so it gets its own connection.`,
+    );
+  }
+}
+
 const unexpectedRollbackMessages = {
   failedCall:
     "The transaction was rolled back because a transactional call inside it failed and its error was caught. To carry on after an inner failure, give the inner call propagation 'nested', list the error in noRollbackFor, or mark a read-only inner call with readOnly: true.",
@@ -235,6 +245,7 @@ export type AnyTransactionalError =
   | TransactionAlreadyFinishedError
   | TransactionOwnershipError
   | UnfinishedSavepointError
+  | StreamLeftOpenError
   | UnexpectedRollbackError
   | RollbackRequestedError
   | AmbiguousDataSourceError
