@@ -1,3 +1,4 @@
+import type { HookCollection } from './hook-collection';
 import type { NoRollbackFor } from './options';
 import type { Transaction } from './transaction';
 
@@ -7,6 +8,7 @@ export interface RollbackOnly {
 
 export interface RollbackUnit {
   readonly transaction: Transaction;
+  readonly hooks: HookCollection;
   readonly rollbackOnly: RollbackOnly | undefined;
   markRollbackOnly(cause: unknown): void;
 }

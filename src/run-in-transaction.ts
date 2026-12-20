@@ -6,8 +6,9 @@ import {
   TransactionRequiredError,
   UnexpectedRollbackError,
 } from './errors';
+import { type Completion, HookCollection, type HookErrorHandler } from './hook-collection';
 import { assertJoinableIsolation } from './isolation';
-import type { Propagation, TransactionOptions } from './options';
+import type { Propagation, TransactionDefaults, TransactionOptions } from './options';
 import {
   assertAnyDataSourceEnabled,
   enlistsImplicitly,
@@ -17,7 +18,7 @@ import {
 import { type RollbackUnit, rollsBackOn } from './rollback-unit';
 import { SavepointLayer } from './savepoint-layer';
 import { innermostUnit, innermostUnitOn, type Scope } from './scope';
-import { type Outcome, Transaction } from './transaction';
+import { type Outcome, settingsForCall, Transaction } from './transaction';
 import { assertValidOptions } from './validate-options';
 
 const ignore = () => {};
@@ -89,8 +90,76 @@ const assertCanJoin = (options: TransactionOptions, unit: RollbackUnit) => {
   assertJoinableIsolation(options.isolationLevel, unit.transaction);
 };
 
-const runSuspended = <T>({ fn, outer, dataSource }: Call<T>) =>
-  runInScope({ kind: 'suspended', outer, dataSource }, fn);
+const reportHookError: HookErrorHandler = (error) => {
+  console.error('typeorm-transactional: a transaction hook failed', error);
+};
+
+const hookErrorHandlerOf = (settings: TransactionDefaults): HookErrorHandler => {
+  const handle = settings.onHookError ?? reportHookError;
+
+  return (error) => {
+    try {
+      handle(error);
+    } catch (handlerError) {
+      reportHookError(handlerError);
+    }
+  };
+};
+
+const completionOf = (ending: Ending<unknown>): Completion => {
+  if (ending.failed) return { status: 'rolledBack', error: ending.error };
+
+  return { status: 'committed' };
+};
+
+const runBeforeCommitHooks = async <T>(
+  ending: Ending<T>,
+  willCommit: boolean,
+  scope: Scope,
+  hooks: HookCollection,
+  unit?: RollbackUnit,
+): Promise<Ending<T>> => {
+  const hasNothingToRun = !willCommit || hooks.isEmpty;
+  if (hasNothingToRun) return ending;
+
+  const beforeCommit = await settle(async () => runInScope(scope, () => hooks.runBeforeCommit()));
+  if (!beforeCommit.failed) return ending;
+
+  unit?.markRollbackOnly(beforeCommit.error);
+
+  const committedFailure = ending.failed ? ending.error : undefined;
+  return { failed: true, error: withCause(beforeCommit.error, committedFailure) };
+};
+
+const runAfterHooksWithoutScope = async (
+  hooks: HookCollection,
+  completion: Completion,
+  settingsOf: () => TransactionDefaults,
+) => {
+  if (hooks.isEmpty) return;
+
+  const onError = hookErrorHandlerOf(settingsOf());
+  await runInScope(undefined, () => hooks.runAfter(completion, onError));
+};
+
+const valueOrThrow = <T>(ending: Ending<T>) => {
+  if (ending.failed) throw ending.error;
+
+  return ending.value;
+};
+
+const runSuspended = async <T>({ fn, options, outer, dataSource }: Call<T>) => {
+  const hooks = new HookCollection();
+  const scope: Scope = { kind: 'suspended', outer, dataSource, hooks };
+
+  const result = await settle(async () => runInScope(scope, fn));
+  const ending = await runBeforeCommitHooks(result, !result.failed, scope, hooks);
+
+  const settingsOf = () => settingsForCall(options, dataSource);
+  await runAfterHooksWithoutScope(hooks, completionOf(ending), settingsOf);
+
+  return valueOrThrow(ending);
+};
 
 const runJoined = async <T>(call: Call<T>, unit: RollbackUnit) => {
   const { fn, options, outer, dataSource } = call;
@@ -105,6 +174,14 @@ const runJoined = async <T>(call: Call<T>, unit: RollbackUnit) => {
   }
 };
 
+const endingAfterLayerEnd = <T>(ending: Ending<T>, layerEnd: Ending<void>): Ending<T> => {
+  if (!layerEnd.failed) return ending;
+
+  if (!ending.failed) return layerEnd;
+
+  return { failed: true, error: withCause(ending.error, layerEnd.error) };
+};
+
 const runNested = async <T>(call: Call<T>, parent: RollbackUnit) => {
   const { fn, options, outer, dataSource } = call;
   assertCanJoin(options, parent);
@@ -116,16 +193,15 @@ const runNested = async <T>(call: Call<T>, parent: RollbackUnit) => {
 
   const ending = withRollbackOnly(result, layer);
   const outcome = outcomeAfter(ending, options, layer);
+  const layerEnd = await settle(async () => layer.end(outcome));
 
-  if (!ending.failed) {
-    await layer.end(outcome);
+  const finalEnding = endingAfterLayerEnd(ending, layerEnd);
+  const released = outcome === 'commit' && !layerEnd.failed;
 
-    return ending.value;
-  }
+  if (released) parent.hooks.adopt(layer.hooks);
+  else parent.hooks.keepSettled(layer.hooks, completionOf(finalEnding));
 
-  const endFailure = await layer.end(outcome).catch((error: unknown) => error);
-
-  throw withCause(ending.error, endFailure);
+  return valueOrThrow(finalEnding);
 };
 
 const finishAsParticipant = async <T>(
@@ -135,6 +211,7 @@ const finishAsParticipant = async <T>(
   participant: RollbackUnit,
 ) => {
   await transaction.finish('commit');
+  participant.hooks.adopt(transaction.hooks);
 
   if (result.failed) {
     markRollbackOnlyIfItFails(result.error, options, participant);
@@ -147,40 +224,69 @@ const finishAsParticipant = async <T>(
   return result.value;
 };
 
-const commitOrMarkParticipant = async (
+interface EndedTransaction<T> {
+  ending: Ending<T>;
+  completion: Completion;
+}
+
+const commitOrMarkParticipant = async <T>(
   transaction: Transaction,
-  failureCause: unknown,
+  ending: Ending<T>,
   participant: RollbackUnit | undefined,
-) => {
+): Promise<EndedTransaction<T>> => {
   try {
     await transaction.finish('commit');
+
+    return { ending, completion: { status: 'committed' } };
   } catch (commitError) {
     participant?.markRollbackOnly(commitError);
 
-    throw withCause(commitError, failureCause);
+    const failureCause = ending.failed ? ending.error : undefined;
+    const error = withCause(commitError, failureCause);
+    return { ending: { failed: true, error }, completion: { status: 'rolledBack', error } };
   }
 };
 
-const finishOwnTransaction = async <T>(
+const endOwnTransaction = async <T>(
   transaction: Transaction,
   options: TransactionOptions,
+  ending: Ending<T>,
+  participant: RollbackUnit | undefined,
+): Promise<EndedTransaction<T>> => {
+  const outcome = outcomeAfter(ending, options, transaction);
+
+  if (outcome === 'commit') return commitOrMarkParticipant(transaction, ending, participant);
+
+  await transaction.finish('rollback').catch(ignore);
+
+  if (participant && ending.failed) markRollbackOnlyIfItFails(ending.error, options, participant);
+
+  return { ending, completion: completionOf(ending) };
+};
+
+const finishOwnTransaction = async <T>(
+  options: TransactionOptions,
+  scope: Scope,
+  transaction: Transaction,
   result: Ending<T>,
   participant: RollbackUnit | undefined,
 ) => {
-  const ending = withRollbackOnly(result, transaction);
-  const outcome = outcomeAfter(ending, options, transaction);
-  const failureCause = ending.failed ? ending.error : undefined;
+  const committable = withRollbackOnly(result, transaction);
+  const willCommit = outcomeAfter(committable, options, transaction) === 'commit';
+  const afterBeforeCommit = await runBeforeCommitHooks(
+    committable,
+    willCommit,
+    scope,
+    transaction.hooks,
+    transaction,
+  );
+  const ending = withRollbackOnly(afterBeforeCommit, transaction);
 
-  if (outcome === 'commit') await commitOrMarkParticipant(transaction, failureCause, participant);
+  const ended = await endOwnTransaction(transaction, options, ending, participant);
+  const settingsOf = () => transaction.settings;
+  await runAfterHooksWithoutScope(transaction.hooks, ended.completion, settingsOf);
 
-  if (outcome === 'rollback') await transaction.finish('rollback').catch(ignore);
-
-  if (!ending.failed) return ending.value;
-
-  const rolledBackParticipant = outcome === 'rollback' && participant !== undefined;
-  if (rolledBackParticipant) markRollbackOnlyIfItFails(ending.error, options, participant);
-
-  throw ending.error;
+  return valueOrThrow(ended.ending);
 };
 
 const runInOwnTransaction = async <T>(call: Call<T>, participant?: RollbackUnit) => {
@@ -201,7 +307,7 @@ const runInOwnTransaction = async <T>(call: Call<T>, participant?: RollbackUnit)
     return finishAsParticipant(transaction, options, result, participant);
   }
 
-  return finishOwnTransaction(transaction, options, result, participant);
+  return finishOwnTransaction(options, scope, transaction, result, participant);
 };
 
 const activeUnit = (

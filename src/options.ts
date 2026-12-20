@@ -27,6 +27,7 @@ export type NoRollbackFor = readonly ErrorClass[] | ((error: unknown) => boolean
 
 export interface TransactionDefaults {
   isolationLevel?: IsolationLevel;
+  onHookError?: (error: unknown) => void;
   noRollbackFor?: NoRollbackFor;
   readOnly?: boolean;
   replica?: boolean;

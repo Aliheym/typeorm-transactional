@@ -3,6 +3,7 @@ import type { DataSource, QueryRunner, ReplicationMode } from 'typeorm';
 import { TransactionConnection } from './connection';
 import { dialectOf } from './dialect';
 import { CrossDatabaseError, TransactionAlreadyFinishedError } from './errors';
+import { HookCollection } from './hook-collection';
 import type { IsolationLevel, TransactionDefaults, TransactionOptions } from './options';
 import { defaultsOf, describeDataSource, soleImplicitDataSource } from './registry';
 import { markRollbackOnly, type RollbackOnly, type RollbackUnit } from './rollback-unit';
@@ -30,10 +31,20 @@ export const endEach = async <T>(items: Iterable<T>, end: (item: T) => Promise<v
   if (firstFailure) throw firstFailure.error;
 };
 
+const settingsOn = (ownSettings: TransactionDefaults, dataSource: DataSource | undefined) => {
+  if (!dataSource) return ownSettings;
+
+  return { ...defaultsOf(dataSource), ...ownSettings };
+};
+
+export const settingsForCall = (options: TransactionOptions, dataSource: DataSource | undefined) =>
+  settingsOn(withoutUnset(options), dataSource ?? soleImplicitDataSource());
+
 export class Transaction implements RollbackUnit {
   private readonly connections = new Map<DataSource, TransactionConnection>();
   private readonly ownSettings: TransactionDefaults;
   private finished = false;
+  readonly hooks = new HookCollection();
   rollbackOnly: RollbackOnly | undefined;
 
   constructor(
@@ -60,10 +71,7 @@ export class Transaction implements RollbackUnit {
   }
 
   get settings(): TransactionDefaults {
-    const { dataSource } = this;
-    if (!dataSource) return this.ownSettings;
-
-    return this.settingsFor(dataSource);
+    return settingsOn(this.ownSettings, this.dataSource);
   }
 
   get isolationLevel(): IsolationLevel | undefined {
@@ -115,7 +123,7 @@ export class Transaction implements RollbackUnit {
   }
 
   private settingsFor(dataSource: DataSource): TransactionDefaults {
-    return { ...defaultsOf(dataSource), ...this.ownSettings };
+    return settingsOn(this.ownSettings, dataSource);
   }
 
   claim(dataSource: DataSource) {
