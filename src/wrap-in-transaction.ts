@@ -9,7 +9,7 @@ export const wrapMethod = <F extends AnyMethod>(method: F, options: TransactionO
   const wrapped = function (this: unknown, ...args: unknown[]) {
     return runInTransaction(() => Reflect.apply(method, this, args), options);
   };
-  Object.defineProperty(wrapped, 'name', { value: method.name });
+  Object.defineProperty(wrapped, 'name', { value: method.name, configurable: true });
 
   return wrapped as unknown as F;
 };

@@ -65,6 +65,7 @@ const isDecoratedOnItsOwn = (prototype: object, key: string | symbol, method: ob
 };
 
 interface MetadataReflect {
+  getMetadata?: (key: unknown, target: object, propertyKey: string | symbol) => unknown;
   getOwnMetadataKeys?: (target: object) => unknown[];
   getOwnMetadata?: (key: unknown, target: object) => unknown;
   defineMetadata?: (key: unknown, value: unknown, target: object) => void;
@@ -100,6 +101,22 @@ const isExcluded = (key: string | symbol, exclude: readonly (string | symbol)[])
 const isAsyncFunction = (value: unknown): value is AnyMethod =>
   Object.prototype.toString.call(value) === '[object AsyncFunction]';
 
+const isDeclaredAsync = (prototype: object, key: string | symbol) => {
+  const { getMetadata } = Reflect as MetadataReflect;
+
+  return getMetadata?.('design:returntype', prototype, key) === Promise;
+};
+
+const isAsyncMethod = (
+  prototype: object,
+  key: string | symbol,
+  value: unknown,
+): value is AnyMethod => {
+  if (typeof value !== 'function') return false;
+
+  return isAsyncFunction(value) || isDeclaredAsync(prototype, key);
+};
+
 const ownMethodKeys = (prototype: object) =>
   Reflect.ownKeys(prototype).filter((key) => {
     const value: unknown = Object.getOwnPropertyDescriptor(prototype, key)?.value;
@@ -112,7 +129,9 @@ const warnWhenNoMethodIsAsync = (prototype: object) => {
   const takesPart = (key: string | symbol) => {
     const method: unknown = Reflect.get(prototype, key);
 
-    return isAsyncFunction(method) || isDecoratedOnItsOwn(prototype, key, method as object);
+    return (
+      isAsyncMethod(prototype, key, method) || isDecoratedOnItsOwn(prototype, key, method as object)
+    );
   };
   const missesEveryMethod = keys.length > 0 && !keys.some(takesPart);
   if (!missesEveryMethod) return;
@@ -133,7 +152,7 @@ const wrapOwnMethods = (
   for (const key of Reflect.ownKeys(prototype)) {
     const descriptor = Object.getOwnPropertyDescriptor(prototype, key) as PropertyDescriptor;
     const method: unknown = descriptor.value;
-    if (!isAsyncFunction(method) || isExcluded(key, exclude)) continue;
+    if (!isAsyncMethod(prototype, key, method) || isExcluded(key, exclude)) continue;
 
     if (isDecoratedOnItsOwn(prototype, key, method)) continue;
 

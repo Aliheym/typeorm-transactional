@@ -238,6 +238,26 @@ describe('@Transactional() on a class with legacy decorators stacked on a method
   });
 });
 
+describe('@Transactional() on a class with emitted design metadata', () => {
+  it('wraps an async method that another decorator replaced with a plain function', async () => {
+    class Service {
+      async place() {
+        return runsInScope();
+      }
+    }
+    const { place } = Service.prototype;
+    Reflect.defineMetadata('design:returntype', Promise, Service.prototype, 'place');
+    Object.defineProperty(Service.prototype, 'place', {
+      value: function retried(this: Service) {
+        return Reflect.apply(place, this, []);
+      },
+    });
+    (Transactional() as (target: object) => void)(Service);
+
+    expect(await new Service().place()).toBe(true);
+  });
+});
+
 describe('Transactional() arguments', () => {
   it('reads a first string argument as a DataSource name', async () => {
     const analytics = fakeDataSource();
