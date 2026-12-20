@@ -120,7 +120,7 @@ export class StreamLeftOpenError extends TransactionalError {
 
   constructor(readonly dataSource: string) {
     super(
-      `A query stream on ${dataSource} was still unread when its transactional call finished, so the stream was destroyed and the transaction rolled back. Read the stream inside the call, or return it from a call with propagation 'notSupported' so it gets its own connection.`,
+      `A query stream on ${dataSource} had no reader left before it ended: it was never read, or its destination went away. The stream was destroyed and the transaction rolled back. Read or pipe the stream to its end inside the call (pipeline() ends it when the destination fails), or return it from a call with propagation 'notSupported' so it gets its own connection.`,
     );
   }
 }

@@ -112,6 +112,11 @@ describe('query streams inside a transaction', () => {
   );
 });
 
+const terminateFromAnotherConnection = (pid: number) =>
+  runInTransaction(() => ledger.dataSource.query('SELECT pg_terminate_backend($1)', [pid]), {
+    propagation: 'requiresNew',
+  });
+
 describe('a stream that is still being read when the transactional call returns', () => {
   scenario(
     'A43',
@@ -194,6 +199,127 @@ describe('a stream that is still being read when the transactional call returns'
 
       expect(result).toBe('rejected with StreamLeftOpenError');
       expect(await ledger.committedLabels()).not.toContain('a');
+    },
+  );
+
+  scenario(
+    'A49',
+    'a piped stream whose destination goes away after the call returned rejects instead of hanging',
+    added('§5'),
+    async () => {
+      await seedRows(2000);
+      let stream: Readable | undefined;
+      let delivered = 0;
+      const disconnectsAfter300Rows = new Writable({
+        objectMode: true,
+        highWaterMark: 1,
+        write: (_row, _encoding, done) => {
+          delivered += 1;
+          if (delivered === 300) disconnectsAfter300Rows.destroy();
+          setImmediate(done);
+        },
+      });
+
+      const outcome = runInTransaction(async () => {
+        await ledger.write('a');
+        stream = await streamLabels();
+        stream.pipe(disconnectsAfter300Rows);
+      });
+
+      const result = await settleWithin3s(outcome);
+      stream?.destroy();
+      await swallow(outcome);
+
+      expect(result).toBe('rejected with StreamLeftOpenError');
+      expect(await ledger.committedLabels()).not.toContain('a');
+    },
+  );
+
+  scenario(
+    'A50',
+    'a piped stream whose database connection drops half way settles instead of hanging',
+    added('§5'),
+    async () => {
+      await seedRows(2000);
+      let stream: Readable | undefined;
+      let backendPid: number | undefined;
+      const { sink } = slowSink();
+
+      const outcome = runInTransaction(async () => {
+        await ledger.write('a');
+        const [row] = await ledger.dataSource.query('SELECT pg_backend_pid() AS pid');
+        backendPid = row.pid;
+        stream = await streamLabels();
+        stream.on('error', () => {});
+        stream.pipe(sink);
+      });
+
+      await delay(50);
+      await ledger.dataSource.query('SELECT pg_terminate_backend($1)', [backendPid]);
+
+      const result = await settleWithin3s(outcome);
+      stream?.destroy();
+      if (result !== HUNG) await swallow(outcome);
+
+      expect(result).not.toBe(HUNG);
+      expect(await ledger.committedLabels()).not.toContain('a');
+    },
+  );
+
+  scenario(
+    'A51',
+    'a piped stream whose database connection drops while the call is still running settles instead of hanging',
+    added('§5'),
+    async () => {
+      await seedRows(2000);
+      let stream: Readable | undefined;
+      const { sink } = slowSink();
+
+      const outcome = runInTransaction(async () => {
+        await ledger.write('a');
+        const [{ pid }] = await ledger.dataSource.query('SELECT pg_backend_pid() AS pid');
+        stream = await streamLabels();
+        stream.on('error', () => {});
+        stream.pipe(sink);
+        await delay(50);
+        await terminateFromAnotherConnection(pid);
+        await delay(50);
+      });
+
+      const result = await settleWithin3s(outcome);
+      stream?.destroy();
+      if (result !== HUNG) await swallow(outcome);
+
+      expect(result).not.toBe(HUNG);
+      expect(await ledger.committedLabels()).not.toContain('a');
+    },
+  );
+
+  scenario(
+    'A52',
+    "a stream that reads its first row with once('data') and then pipes the rest commits",
+    same,
+    async () => {
+      await seedRows(500);
+      const { sink, rows, finished } = slowSink();
+
+      const outcome = runInTransaction(async () => {
+        await ledger.write('written in the transaction');
+        const stream = await streamLabels();
+        stream.once('data', (first) => {
+          rows.push(first);
+          stream.pipe(sink);
+        });
+
+        return 'done';
+      });
+
+      expect(await settleWithin3s(outcome)).toBe('resolved');
+
+      await finished;
+
+      expect(rows.length).toBe(501);
+      expect(await ledger.committedLabels()).toContain('written in the transaction');
     },
   );
 });

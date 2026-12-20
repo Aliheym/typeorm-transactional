@@ -4,7 +4,8 @@ import type { Outcome } from './transaction';
 
 interface WatchedStream {
   readonly openedAtLevel: number;
-  readonly closed: Promise<void>;
+  readonly settled: Promise<void>;
+  onReaderLost: (() => void) | undefined;
 }
 
 export const isReadable = (value: unknown): value is Readable => {
@@ -20,29 +21,64 @@ const hasReader = (stream: Readable) =>
 
 const isUnread = (stream: Readable) => isOpen(stream) && !hasReader(stream);
 
+const destroyAll = (streams: Readable[]) => {
+  for (const stream of streams) stream.destroy();
+};
+
 export class OpenStreams {
   private readonly streams = new Map<Readable, WatchedStream>();
 
   watch(stream: Readable, openedAtLevel: number) {
-    const closed = new Promise<void>((resolve) => {
+    const settled = new Promise<void>((resolve) => {
       stream.once('close', () => {
         this.streams.delete(stream);
         resolve();
       });
     });
-    this.streams.set(stream, { openedAtLevel, closed });
+    const watched: WatchedStream = { openedAtLevel, settled, onReaderLost: undefined };
+
+    stream.on('removeListener', () => {
+      if (watched.onReaderLost) setImmediate(watched.onReaderLost);
+    });
+    this.streams.set(stream, watched);
   }
 
-  async closeOpenedFrom(level: number, outcome: Outcome) {
-    if (this.streams.size === 0) return false;
-
+  async closeOpenedFrom(level: number, outcome: Outcome, connectionLost: Promise<void>) {
     const watched = [...this.streams].filter(([, { openedAtLevel }]) => openedAtLevel >= level);
+    if (watched.length === 0) return false;
+
     const streams = watched.map(([stream]) => stream);
-    const toDestroy = outcome === 'commit' ? streams.filter(isUnread) : streams;
-    for (const stream of toDestroy) stream.destroy();
+    const unread = { wereLeft: false };
+    if (outcome === 'commit') this.destroyOnceUnread(watched, unread);
+    else destroyAll(streams);
 
-    await Promise.all(watched.map(([, { closed }]) => closed));
+    const allSettled = Promise.all(watched.map(([, { settled }]) => settled));
+    const abandoned = await Promise.race([
+      allSettled.then(() => false),
+      connectionLost.then(() => true),
+    ]);
+    if (abandoned) this.abandon(streams);
 
-    return outcome === 'commit' && toDestroy.length > 0;
+    return unread.wereLeft;
+  }
+
+  private destroyOnceUnread(watched: [Readable, WatchedStream][], unread: { wereLeft: boolean }) {
+    for (const [stream, entry] of watched) {
+      const destroyIfUnread = () => {
+        if (!isUnread(stream)) return;
+
+        unread.wereLeft = true;
+        stream.destroy();
+      };
+
+      entry.onReaderLost = destroyIfUnread;
+      destroyIfUnread();
+    }
+  }
+
+  private abandon(streams: Readable[]) {
+    destroyAll(streams);
+
+    for (const stream of streams) this.streams.delete(stream);
   }
 }

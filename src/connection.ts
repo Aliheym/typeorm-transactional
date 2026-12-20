@@ -60,11 +60,46 @@ const assertCanBeginOnTheOneConnection = (dataSource: DataSource, own: Transacti
 
 const callerIsInside = (layer: SavepointLayer) => isInsideLayer(currentScope(), layer);
 
+interface DriverConnection {
+  once(event: string, listener: () => void): unknown;
+  off(event: string, listener: () => void): unknown;
+}
+
+const isDriverConnection = (value: unknown): value is DriverConnection => {
+  const candidate = value as Partial<DriverConnection> | undefined;
+
+  return typeof candidate?.once === 'function' && typeof candidate.off === 'function';
+};
+
+const watchConnectionLoss = (runner: QueryRunner) => {
+  const connection = (runner as unknown as { databaseConnection?: unknown }).databaseConnection;
+  const neverLost = { happened: new Promise<void>(ignore), stopWatching: ignore };
+  if (!isDriverConnection(connection)) return neverLost;
+
+  let onLoss = ignore;
+  const happened = new Promise<void>((resolve) => {
+    onLoss = resolve;
+  });
+
+  connection.once('end', onLoss);
+  connection.once('error', onLoss);
+
+  const stopWatching = () => {
+    connection.off('end', onLoss);
+    connection.off('error', onLoss);
+  };
+
+  return { happened, stopWatching };
+};
+
+type ConnectionLoss = ReturnType<typeof watchConnectionLoss>;
+
 export class TransactionConnection {
   private readonly dialect: Dialect;
   private readonly savepoints: SavepointStack;
   private readonly inFlight = new Set<Promise<unknown>>();
   private readonly openStreams = new OpenStreams();
+  private connectionLoss: ConnectionLoss | undefined;
   private readonly views = new WeakSet<QueryRunner>();
   private began: Promise<void> | undefined;
   holdsConnection = false;
@@ -117,6 +152,7 @@ export class TransactionConnection {
     if (!isReadable(stream)) return;
 
     this.openStreams.watch(stream, transactionDepthOf(this.runner));
+    this.connectionLoss ??= watchConnectionLoss(this.runner);
     if (!this.dialect.abortsOnFailedStatement) return;
 
     stream.once('error', (error: unknown) => {
@@ -161,11 +197,17 @@ export class TransactionConnection {
   async endLayerSavepoint(savepoint: Savepoint, outcome: Outcome) {
     await this.settleInFlight();
 
-    const leftStreamsUnread = await this.openStreams.closeOpenedFrom(savepoint.level, outcome);
+    const leftStreamsUnread = await this.closeStreamsOpenedFrom(savepoint.level, outcome);
     if (!leftStreamsUnread) return this.endSavepoint(savepoint, outcome);
 
     await this.endSavepoint(savepoint, 'rollback');
     throw this.streamLeftOpenError();
+  }
+
+  private async closeStreamsOpenedFrom(level: number, outcome: Outcome) {
+    if (!this.connectionLoss) return false;
+
+    return this.openStreams.closeOpenedFrom(level, outcome, this.connectionLoss.happened);
   }
 
   private streamLeftOpenError() {
@@ -262,7 +304,7 @@ export class TransactionConnection {
   }
 
   private async finishTransaction(outcome: Outcome) {
-    const leftStreamsUnread = await this.openStreams.closeOpenedFrom(this.ownLevel, outcome);
+    const leftStreamsUnread = await this.closeStreamsOpenedFrom(this.ownLevel, outcome);
     if (outcome === 'rollback') return this.rollbackEverything();
 
     if (leftStreamsUnread) {
@@ -305,6 +347,8 @@ export class TransactionConnection {
   }
 
   private async release() {
+    this.connectionLoss?.stopWatching();
+    this.connectionLoss = undefined;
     if (!this.dialect.sharesOneQueryRunner) await this.runner.release();
 
     this.holdsConnection = false;
