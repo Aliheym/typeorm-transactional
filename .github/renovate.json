@@ -1,0 +1,54 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended", "helpers:pinGitHubActionDigests"],
+  "schedule": ["* 0-5 * * 1"],
+  "minimumReleaseAge": "7 days",
+  "semanticCommits": "enabled",
+  "semanticCommitType": "chore",
+  "semanticCommitScope": null,
+  "rangeStrategy": "bump",
+  "vulnerabilityAlerts": {
+    "enabled": true
+  },
+  "lockFileMaintenance": {
+    "enabled": true,
+    "schedule": ["* 0-5 1 * *"]
+  },
+  "packageRules": [
+    {
+      "description": "Peer ranges are compatibility promises, changed on purpose",
+      "matchDepTypes": ["peerDependencies"],
+      "enabled": false
+    },
+    {
+      "description": "Node versions in engines, .nvmrc and the CI matrix are picked on purpose",
+      "matchDepNames": ["node"],
+      "enabled": false
+    },
+    {
+      "description": "Pinned test subjects: the lowest supported typeorm (CI installs the others) and the 0.6 release the semantics matrix compares against",
+      "matchDepNames": ["typeorm", "typeorm-transactional-0.6"],
+      "enabled": false
+    },
+    {
+      "description": "Types must match the lowest supported Node major",
+      "matchPackageNames": ["@types/node"],
+      "allowedVersions": "<23"
+    },
+    {
+      "matchManagers": ["npm"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "groupName": "dev tooling"
+    },
+    {
+      "matchUpdateTypes": ["major"],
+      "dependencyDashboardApproval": true
+    },
+    {
+      "matchManagers": ["github-actions"],
+      "groupName": "GitHub Actions",
+      "semanticCommitType": "cicd",
+      "dependencyDashboardApproval": false
+    }
+  ]
+}
