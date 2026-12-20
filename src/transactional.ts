@@ -100,11 +100,36 @@ const isExcluded = (key: string | symbol, exclude: readonly (string | symbol)[])
 const isAsyncFunction = (value: unknown): value is AnyMethod =>
   Object.prototype.toString.call(value) === '[object AsyncFunction]';
 
+const ownMethodKeys = (prototype: object) =>
+  Reflect.ownKeys(prototype).filter((key) => {
+    const value: unknown = Object.getOwnPropertyDescriptor(prototype, key)?.value;
+
+    return key !== 'constructor' && typeof value === 'function';
+  });
+
+const warnWhenNoMethodIsAsync = (prototype: object) => {
+  const keys = ownMethodKeys(prototype);
+  const takesPart = (key: string | symbol) => {
+    const method: unknown = Reflect.get(prototype, key);
+
+    return isAsyncFunction(method) || isDecoratedOnItsOwn(prototype, key, method as object);
+  };
+  const missesEveryMethod = keys.length > 0 && !keys.some(takesPart);
+  if (!missesEveryMethod) return;
+
+  const className = (prototype as { constructor: { name: string } }).constructor.name;
+  console.warn(
+    `typeorm-transactional: @Transactional() on class ${className} found no async methods, so it wraps nothing. It wraps only native async methods: compile to ES2017 or later, or put @Transactional() on each method.`,
+  );
+};
+
 const wrapOwnMethods = (
   prototype: object,
   options: TransactionOptions,
   exclude: readonly (string | symbol)[],
 ) => {
+  warnWhenNoMethodIsAsync(prototype);
+
   for (const key of Reflect.ownKeys(prototype)) {
     const descriptor = Object.getOwnPropertyDescriptor(prototype, key) as PropertyDescriptor;
     const method: unknown = descriptor.value;

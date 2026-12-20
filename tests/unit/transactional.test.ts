@@ -1,7 +1,7 @@
 import 'reflect-metadata';
 
 import type { DataSource } from 'typeorm';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { isTransactionalError } from '../../src/errors';
 import { afterCommit } from '../../src/hooks';
@@ -166,6 +166,25 @@ describe.each(modes)('@Transactional() with $mode decorators', ({ onMethod, onCl
 
     expect(await new Service().skipped()).toBe(false);
     expect(Service.prototype.independent).toBe(independent);
+  });
+
+  it('on a class, warns when it finds no async method to wrap', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+    class Compiled {
+      place() {
+        return Promise.resolve();
+      }
+    }
+    class Native {
+      async place() {}
+    }
+    onClass(Transactional(), Compiled);
+    onClass(Transactional(), Native);
+
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0]?.[0]).toContain('class Compiled found no async methods');
+    warn.mockRestore();
   });
 
   it('rejects, rather than throws, when a decorated async method cannot start', async () => {
