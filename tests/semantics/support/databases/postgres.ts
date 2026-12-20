@@ -1,7 +1,8 @@
 import { Client } from 'pg';
 
-import type { TestDatabase } from '../database';
+import type { DatabaseTrait, TestDatabase } from '../database';
 import type { IsolationLevel } from '../subject';
+import { hasCode } from './error-codes';
 
 const connection = {
   host: process.env.TEST_DATABASE_HOST ?? 'localhost',
@@ -27,10 +28,18 @@ const isolationLevels: Record<string, IsolationLevel> = {
   serializable: 'serializable',
 };
 
-const hasCode = (code: string) => (error: unknown) =>
-  (error as { code?: unknown } | undefined)?.code === code;
+const traits = new Set<DatabaseTrait>([
+  'abortsTransactionOnStatementError',
+  'connectionPool',
+  'queryStreams',
+  'isolationStricterThanDefault',
+  'enforcedReadOnly',
+  'replication',
+]);
 
 export const postgres: TestDatabase = {
+  dialect: 'postgres',
+  traits,
   createDatabase: (name) => withAdminClient((admin) => admin.query(`CREATE DATABASE ${name}`)),
   dropDatabase: (name) =>
     withAdminClient((admin) => admin.query(`DROP DATABASE IF EXISTS ${name}`)),
@@ -69,10 +78,20 @@ export const postgres: TestDatabase = {
     return level;
   },
   failWithError: (query) => query('SELECT 1 / 0'),
+  connectionId: async (query) => {
+    const [row] = (await query('SELECT pg_backend_pid() AS id')) as { id: number }[];
+    return Number(row?.id);
+  },
+  killConnection: (query, id) => query(`SELECT pg_terminate_backend(${id})`),
   limitLockWait: (query) => query("SET LOCAL lock_timeout = '300ms'"),
+  currentDatabaseName: async (query) => {
+    const [row] = (await query('SELECT current_database() AS name')) as { name: string }[];
+    return row?.name;
+  },
   errors: {
     isAbortedTransaction: hasCode('25P02'),
     isLockTimeout: hasCode('55P03'),
+    isDeadlock: hasCode('40P01'),
     isSerializationFailure: hasCode('40001'),
     isReadOnlyViolation: hasCode('25006'),
   },

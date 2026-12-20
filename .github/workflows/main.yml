@@ -81,21 +81,65 @@ jobs:
         run: pnpm test
 
   semantics:
-    name: Semantics matrix / ${{ matrix.subject }} / TypeORM ${{ matrix.typeorm }} / ${{ matrix.storageDriver }}
+    name: Semantics matrix / ${{ matrix.subject }} / ${{ matrix.database }} / TypeORM ${{ matrix.typeorm }} / ${{ matrix.storageDriver }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         subject: ['0.6', '1.0']
+        database: [postgres]
         typeorm: ['0.3.10', '^0.3', '^1']
         storageDriver: ['ASYNC_LOCAL_STORAGE', 'CLS_HOOKED']
         exclude:
           - subject: '1.0'
             storageDriver: CLS_HOOKED
+        include:
+          - subject: '1.0'
+            database: mysql
+            typeorm: '0.3.10'
+            storageDriver: ASYNC_LOCAL_STORAGE
+          - subject: '1.0'
+            database: mysql
+            typeorm: '^0.3'
+            storageDriver: ASYNC_LOCAL_STORAGE
+          - subject: '1.0'
+            database: mysql
+            typeorm: '^1'
+            storageDriver: ASYNC_LOCAL_STORAGE
+          - subject: '1.0'
+            database: better-sqlite3
+            typeorm: '0.3.10'
+            storageDriver: ASYNC_LOCAL_STORAGE
+          - subject: '1.0'
+            database: better-sqlite3
+            typeorm: '^0.3'
+            storageDriver: ASYNC_LOCAL_STORAGE
+          - subject: '1.0'
+            database: better-sqlite3
+            typeorm: '^1'
+            storageDriver: ASYNC_LOCAL_STORAGE
+          # TypeORM 1.x dropped the sqlite3 driver.
+          - subject: '1.0'
+            database: sqlite
+            typeorm: '0.3.10'
+            storageDriver: ASYNC_LOCAL_STORAGE
+          - subject: '1.0'
+            database: sqlite
+            typeorm: '^0.3'
+            storageDriver: ASYNC_LOCAL_STORAGE
+          - subject: '0.6'
+            database: mysql
+            typeorm: '0.3.10'
+            storageDriver: ASYNC_LOCAL_STORAGE
+          - subject: '0.6'
+            database: mysql
+            typeorm: '0.3.10'
+            storageDriver: CLS_HOOKED
 
+    # An empty image skips the service, so each job starts only the database it tests.
     services:
       postgres:
-        image: postgres:alpine
+        image: ${{ matrix.database == 'postgres' && 'postgres:alpine' || '' }}
         ports:
           - 5435:5432
         env:
@@ -106,6 +150,17 @@ jobs:
           --health-interval 2s
           --health-timeout 5s
           --health-retries 15
+      mysql:
+        image: ${{ matrix.database == 'mysql' && 'mysql:8.4' || '' }}
+        ports:
+          - 3307:3306
+        env:
+          MYSQL_ROOT_PASSWORD: mysql
+        options: >-
+          --health-cmd "mysql -uroot -pmysql -h127.0.0.1 -e 'SELECT 1'"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 60
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -130,6 +185,7 @@ jobs:
         run: pnpm vitest run --project semantics
         env:
           TEST_SUBJECT: ${{ matrix.subject }}
+          TEST_DATABASE: ${{ matrix.database }}
           TEST_STORAGE_DRIVER: ${{ matrix.storageDriver }}
 
   ci-passed:

@@ -40,22 +40,29 @@ describe('isolation levels', () => {
         '1.0': () => expectTransactionalError(outcome),
       });
     },
+    { onlyOn: 'isolationStricterThanDefault' },
   );
 
-  scenario('I04', 'REQUIRES_NEW applies its own isolation level', same, async () => {
-    const levels = await runInTransaction(
-      async () => {
-        const inner = await runInTransaction(currentIsolation, {
-          propagation: 'requiresNew',
-          isolationLevel: 'repeatableRead',
-        });
-        return { outer: await currentIsolation(), inner };
-      },
-      { isolationLevel: 'serializable' },
-    );
+  scenario(
+    'I04',
+    'REQUIRES_NEW applies its own isolation level',
+    same,
+    async () => {
+      const levels = await runInTransaction(
+        async () => {
+          const inner = await runInTransaction(currentIsolation, {
+            propagation: 'requiresNew',
+            isolationLevel: 'repeatableRead',
+          });
+          return { outer: await currentIsolation(), inner };
+        },
+        { isolationLevel: 'serializable' },
+      );
 
-    expect(levels).toEqual({ outer: 'serializable', inner: 'repeatableRead' });
-  });
+      expect(levels).toEqual({ outer: 'serializable', inner: 'repeatableRead' });
+    },
+    { onlyOn: 'connectionPool' },
+  );
 
   scenario(
     'I05',
@@ -77,6 +84,7 @@ describe('isolation levels', () => {
         '1.0': () => expectTransactionalError(outcome),
       });
     },
+    { onlyOn: 'isolationStricterThanDefault' },
   );
 
   scenario(
@@ -107,14 +115,21 @@ describe('isolation levels', () => {
       expect(attempts).toBe(2);
       expect(await ledger.committedLabels()).toHaveLength(2);
     },
+    { onlyOn: 'connectionPool' },
   );
 
-  scenario('I07', 'a readOnly transaction rejects writes', added('§6'), async () => {
-    const outcome = runInTransaction(() => ledger.write('a'), { readOnly: true });
+  scenario(
+    'I07',
+    'a readOnly transaction rejects writes',
+    added('§6'),
+    async () => {
+      const outcome = runInTransaction(() => ledger.write('a'), { readOnly: true });
 
-    await expect(outcome).rejects.toSatisfy(database.errors.isReadOnlyViolation);
-    expect(await ledger.committedLabels()).toEqual([]);
-  });
+      await expect(outcome).rejects.toSatisfy(database.errors.isReadOnlyViolation);
+      expect(await ledger.committedLabels()).toEqual([]);
+    },
+    { onlyOn: 'enforcedReadOnly' },
+  );
 
   scenario(
     'I08',
@@ -145,5 +160,20 @@ describe('isolation levels', () => {
 
       expect(await ledger.committedLabels()).toEqual(['outer']);
     },
+    { onlyOn: 'isolationStricterThanDefault' },
+  );
+});
+
+describe('readOnly where the database cannot enforce it', () => {
+  scenario(
+    'I12',
+    'a readOnly transaction commits its writes on SQLite, which has no per-transaction read-only mode',
+    added('§6'),
+    async () => {
+      await runInTransaction(() => ledger.write('a'), { readOnly: true });
+
+      expect(await ledger.committedLabels()).toEqual(['a']);
+    },
+    { notOn: 'enforcedReadOnly' },
   );
 });

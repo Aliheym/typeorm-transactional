@@ -33,9 +33,9 @@ beforeAll(async () => {
   await database.createDatabase(primaryName);
   await database.createDatabase(replicaName);
   dataSource = new DataSource({
-    type: 'postgres',
+    ...database.dataSourceOptions(primaryName),
     replication: { master: credentialsOf(primaryName), slaves: [credentialsOf(replicaName)] },
-  });
+  } as DataSourceOptions);
   await dataSource.initialize();
   subject.enableTransactional(dataSource, 'default', { replica: true } as never);
 });
@@ -47,11 +47,7 @@ afterAll(async () => {
   await database.dropDatabase(replicaName);
 });
 
-const databaseInUse = async () => {
-  const [{ name }] = await dataSource.query('SELECT current_database() AS name');
-
-  return name;
-};
+const databaseInUse = () => database.currentDatabaseName((sql) => dataSource.query(sql));
 
 describe('replica routing', () => {
   scenario(
@@ -61,6 +57,7 @@ describe('replica routing', () => {
     async () => {
       expect(await runInTransaction(databaseInUse)).toBe(primaryName);
     },
+    { onlyOn: 'replication' },
   );
 
   scenario(
@@ -70,5 +67,6 @@ describe('replica routing', () => {
     async () => {
       expect(await runInTransaction(databaseInUse, { readOnly: true })).toBe(replicaName);
     },
+    { onlyOn: 'replication' },
   );
 });
