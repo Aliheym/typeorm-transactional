@@ -23,6 +23,7 @@ export class QueryRunnerView {
       commitTransaction: () => this.commitSavepoint(),
       rollbackTransaction: () => this.rollbackSavepoint(),
       release: async () => {},
+      connect: () => runner.connect(),
     };
 
     this.proxy = new Proxy(runner, {

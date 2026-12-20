@@ -151,6 +151,32 @@ describe('ways of reaching the database inside a transaction', () => {
   );
 
   scenario(
+    'A33',
+    "a user's own QueryRunner with connect() first leaves nothing behind in the driver",
+    same,
+    async () => {
+      const driver = ledger.dataSource.driver as unknown as { connectedQueryRunners: unknown[] };
+      const write = async () => {
+        const queryRunner = ledger.dataSource.createQueryRunner();
+        await queryRunner.connect();
+        await queryRunner.startTransaction();
+        await queryRunner.query("INSERT INTO ledger (label) VALUES ('a')");
+        await queryRunner.commitTransaction();
+        await queryRunner.release();
+      };
+
+      try {
+        await runInTransaction(write);
+
+        expect(await ledger.committedLabels()).toEqual(['a']);
+        expect(driver.connectedQueryRunners).toEqual([]);
+      } finally {
+        driver.connectedQueryRunners.length = 0;
+      }
+    },
+  );
+
+  scenario(
     'A13',
     'the transaction touches a second registered DataSource after the default one',
     change(
