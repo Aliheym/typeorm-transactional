@@ -4,6 +4,7 @@ import type { Transaction } from './transaction';
 
 export interface RollbackOnly {
   cause: unknown;
+  requestedByOwner?: boolean;
 }
 
 export interface RollbackUnit {
@@ -12,7 +13,12 @@ export interface RollbackUnit {
   readonly rollbackOnly: RollbackOnly | undefined;
   readonly isFinished: boolean;
   markRollbackOnly(cause: unknown): void;
+  requestRollback(): void;
 }
+
+export const requestRollback = (unit: { rollbackOnly: RollbackOnly | undefined }) => {
+  unit.rollbackOnly = { cause: undefined, requestedByOwner: true };
+};
 
 export const markRollbackOnly = (
   unit: { rollbackOnly: RollbackOnly | undefined },

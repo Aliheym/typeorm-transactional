@@ -3,6 +3,7 @@ import {
   afterCompletion,
   afterRollback,
   beforeCommit,
+  currentTransaction,
   disableTransactional,
   enableTransactional,
   runInTransaction,
@@ -21,6 +22,7 @@ export const subject: Subject = {
   runInTransaction,
   Transactional: (options) => Transactional(options) as MethodDecorator,
   beforeCommit,
+  currentTransaction,
   afterCommit,
   afterRollback,
   afterCompletion: (hook) => {

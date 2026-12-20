@@ -1,7 +1,12 @@
 import type { TransactionConnection } from './connection';
 import { TransactionAlreadyFinishedError } from './errors';
 import { HookCollection } from './hook-collection';
-import { markRollbackOnly, type RollbackOnly, type RollbackUnit } from './rollback-unit';
+import {
+  markRollbackOnly,
+  type RollbackOnly,
+  type RollbackUnit,
+  requestRollback,
+} from './rollback-unit';
 import type { Savepoint } from './savepoint-stack';
 import { endEach, type Outcome, type Transaction } from './transaction';
 
@@ -25,6 +30,10 @@ export class SavepointLayer implements RollbackUnit {
 
   markRollbackOnly(cause: unknown) {
     markRollbackOnly(this, cause);
+  }
+
+  requestRollback() {
+    requestRollback(this);
   }
 
   openOn(connection: TransactionConnection) {

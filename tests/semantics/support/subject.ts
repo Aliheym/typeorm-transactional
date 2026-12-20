@@ -24,6 +24,12 @@ export interface SetupOptions {
   isolationLevel?: IsolationLevel;
 }
 
+export interface CurrentTransaction {
+  isNew: boolean;
+  setRollbackOnly(): void;
+  manager: { query(sql: string, parameters?: unknown[]): Promise<unknown> };
+}
+
 export interface Subject {
   version: Version;
   pendingCases?: ReadonlySet<string>;
@@ -36,6 +42,7 @@ export interface Subject {
   afterCommit(hook: () => unknown, options?: { background?: boolean }): void;
   afterRollback(hook: (error: unknown) => unknown): void;
   afterCompletion(hook: (error: unknown) => unknown): void;
+  currentTransaction(dataSource?: string): CurrentTransaction | undefined;
 }
 
 const version = (process.env.TEST_SUBJECT ?? '0.6') as Version;

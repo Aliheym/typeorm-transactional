@@ -126,6 +126,26 @@ export class UnexpectedRollbackError extends TransactionalError {
   }
 }
 
+export class RollbackRequestedError extends TransactionalError {
+  readonly code = 'TRANSACTIONAL_ROLLBACK_REQUESTED';
+
+  constructor() {
+    super(
+      'A call that joined this transaction asked for it to roll back with currentTransaction().setRollbackOnly(), so it could not commit.',
+    );
+  }
+}
+
+export class AmbiguousDataSourceError extends TransactionalError {
+  readonly code = 'TRANSACTIONAL_AMBIGUOUS_DATA_SOURCE';
+
+  constructor() {
+    super(
+      "Several DataSources have transactions enabled and this transaction has not queried any of them yet, so it can't tell which EntityManager you want. Pass the name: currentTransaction('name').manager.",
+    );
+  }
+}
+
 export class TransactionRequiredError extends TransactionalError {
   readonly code = 'TRANSACTIONAL_REQUIRED';
 
@@ -212,6 +232,8 @@ export type AnyTransactionalError =
   | TransactionOwnershipError
   | UnfinishedSavepointError
   | UnexpectedRollbackError
+  | RollbackRequestedError
+  | AmbiguousDataSourceError
   | TransactionRequiredError
   | NoScopeError
   | TransactionNotAllowedError
