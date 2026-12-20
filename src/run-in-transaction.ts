@@ -12,12 +12,14 @@ import type { Propagation, TransactionDefaults, TransactionOptions } from './opt
 import {
   assertAnyDataSourceEnabled,
   enlistsImplicitly,
+  isDataSourceFreeTestRun,
   resolveDataSource,
   soleImplicitDataSource,
 } from './registry';
 import { type RollbackUnit, rollsBackOn } from './rollback-unit';
 import { SavepointLayer } from './savepoint-layer';
 import { innermostUnit, innermostUnitOn, type Scope } from './scope';
+import { holdForFlush } from './testing-mode';
 import { type Outcome, settingsForCall, Transaction } from './transaction';
 import { assertValidOptions } from './validate-options';
 
@@ -139,6 +141,8 @@ const runAfterHooksWithoutScope = async (
   if (hooks.isEmpty) return;
 
   const onError = hookErrorHandlerOf(settingsOf());
+  if (holdForFlush(hooks, onError)) return;
+
   await runInScope(undefined, () => hooks.runAfter(completion, onError));
 };
 
@@ -323,6 +327,8 @@ const activeUnit = (
 
 const resolveOptionalDataSource = (options: TransactionOptions) => {
   if (options.dataSource === undefined) return undefined;
+
+  if (isDataSourceFreeTestRun()) return undefined;
 
   return resolveDataSource(options.dataSource);
 };

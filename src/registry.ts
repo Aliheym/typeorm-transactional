@@ -6,6 +6,7 @@ import {
   UnknownDataSourceError,
 } from './errors';
 import type { DataSourceReference, TransactionDefaults } from './options';
+import { isTestingMode } from './testing-mode';
 
 export interface Registration {
   name: string;
@@ -92,6 +93,9 @@ export const resolveDataSource = (reference: DataSourceReference): DataSource =>
   return reference;
 };
 
+export const isDataSourceFreeTestRun = () => registrations.size === 0 && isTestingMode();
+
 export const assertAnyDataSourceEnabled = () => {
-  if (registrations.size === 0) throw new TransactionalNotEnabledError();
+  const runsWithoutDataSources = registrations.size === 0 && !isTestingMode();
+  if (runsWithoutDataSources) throw new TransactionalNotEnabledError();
 };
