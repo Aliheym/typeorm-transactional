@@ -15,7 +15,7 @@ export interface TransactionOptions {
   isolationLevel?: IsolationLevel;
   dataSource?: string;
   readOnly?: boolean;
-  noRollbackFor?: (abstract new (...args: never[]) => Error)[];
+  noRollbackFor?: (abstract new (...args: never[]) => Error)[] | ((error: unknown) => boolean);
 }
 
 export interface SetupOptions {

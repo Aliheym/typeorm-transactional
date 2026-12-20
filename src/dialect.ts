@@ -1,4 +1,4 @@
-import type { DataSource } from 'typeorm';
+import type { DataSource, QueryRunner } from 'typeorm';
 
 import type { IsolationLevel } from './options';
 
@@ -33,6 +33,13 @@ interface ReadOnlyStatements {
   afterBegin?: string;
 }
 
+const defaultIsolationLevelByFamily: Record<Family, IsolationLevel | undefined> = {
+  postgres: 'readCommitted',
+  mysql: 'repeatableRead',
+  sqlite: 'serializable',
+  other: undefined,
+};
+
 const readOnlyStatementsByFamily: Record<Family, ReadOnlyStatements | undefined> = {
   postgres: { afterBegin: 'SET TRANSACTION READ ONLY' },
   mysql: { beforeBegin: 'SET TRANSACTION READ ONLY' },
@@ -40,21 +47,41 @@ const readOnlyStatementsByFamily: Record<Family, ReadOnlyStatements | undefined>
   other: undefined,
 };
 
+const defaultIsolationLevelOf = (type: string, family: Family) => {
+  if (type === 'cockroachdb') return 'serializable';
+
+  return defaultIsolationLevelByFamily[family];
+};
+
 export interface Dialect {
   type: DatabaseType;
   readOnlyStatements: ReadOnlyStatements | undefined;
+  defaultIsolationLevel: IsolationLevel | undefined;
   sharesOneQueryRunner: boolean;
 }
 
-export const dialectOf = (dataSource: DataSource): Dialect => {
+const dialects = new WeakMap<DataSource, Dialect>();
+
+const describeDialect = (dataSource: DataSource): Dialect => {
   const { type } = dataSource.options;
   const family = familyOf(type);
 
   return {
     type,
     readOnlyStatements: readOnlyStatementsByFamily[family],
+    defaultIsolationLevel: defaultIsolationLevelOf(type, family),
     sharesOneQueryRunner: family === 'sqlite',
   };
+};
+
+export const dialectOf = (dataSource: DataSource) => {
+  const known = dialects.get(dataSource);
+  if (known) return known;
+
+  const dialect = describeDialect(dataSource);
+  dialects.set(dataSource, dialect);
+
+  return dialect;
 };
 
 const typeormIsolationLevels = {
@@ -66,6 +93,21 @@ const typeormIsolationLevels = {
 
 export const toTypeormIsolationLevel = (level: IsolationLevel | undefined) =>
   level && typeormIsolationLevels[level];
+
+export type TypeormIsolationLevel = Parameters<QueryRunner['startTransaction']>[0];
+
+const isolationLevelsByTypeormName = new Map<string, IsolationLevel>(
+  Object.entries(typeormIsolationLevels).map(([level, typeormName]) => [
+    typeormName,
+    level as IsolationLevel,
+  ]),
+);
+
+export const fromTypeormIsolationLevel = (level: TypeormIsolationLevel) => {
+  if (level === undefined) return undefined;
+
+  return isolationLevelsByTypeormName.get(level);
+};
 
 const transactionQueues = new WeakMap<DataSource, Promise<void>>();
 

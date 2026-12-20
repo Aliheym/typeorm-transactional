@@ -115,4 +115,35 @@ describe('isolation levels', () => {
     await expect(outcome).rejects.toSatisfy(database.errors.isReadOnlyViolation);
     expect(await ledger.committedLabels()).toEqual([]);
   });
+
+  scenario(
+    'I08',
+    'REQUIRED asking for a weaker isolation level joins a stricter outer transaction',
+    same,
+    async () => {
+      const outcome = runInTransaction(
+        () => runInTransaction(currentIsolation, { isolationLevel: 'readCommitted' }),
+        { isolationLevel: 'serializable' },
+      );
+
+      await expect(outcome).resolves.toBe('serializable');
+    },
+  );
+
+  scenario(
+    'I09',
+    'a caught isolation mismatch leaves the outer transaction able to commit',
+    added('§6'),
+    async () => {
+      await runInTransaction(async () => {
+        await ledger.write('outer');
+        const inner = runInTransaction(() => ledger.write('inner'), {
+          isolationLevel: 'serializable',
+        });
+        await expectTransactionalError(inner, 'IsolationLevelMismatchError');
+      });
+
+      expect(await ledger.committedLabels()).toEqual(['outer']);
+    },
+  );
 });

@@ -3,6 +3,7 @@ import { database } from './support/database';
 import { added, change, same, scenario } from './support/intent';
 import { useLedger } from './support/ledger';
 import {
+  Abort,
   expectToAbort,
   expectUnexpectedRollback,
   runWith,
@@ -236,9 +237,9 @@ describe('an inner call touches a row the outer transaction has locked', () => {
   );
 });
 
-describe('commit on error (#59)', () => {
-  class PaymentDeclined extends Error {}
+class PaymentDeclined extends Error {}
 
+describe('commit on error (#59)', () => {
   scenario(
     'O13',
     'an error listed in noRollbackFor commits the transaction and still rejects with that error',
@@ -281,6 +282,137 @@ describe('commit on error (#59)', () => {
       });
 
       expect(await ledger.committedLabels()).toEqual(['inner', 'outer']);
+    },
+  );
+
+  scenario('O15', 'noRollbackFor as a function decides per error', added('§9'), async () => {
+    const failure = new PaymentDeclined();
+
+    const outcome = runInTransaction(
+      async () => {
+        await ledger.write('declined payment');
+        throw failure;
+      },
+      { noRollbackFor: (error) => error instanceof PaymentDeclined },
+    );
+
+    await expect(outcome).rejects.toBe(failure);
+    expect(await ledger.committedLabels()).toEqual(['declined payment']);
+  });
+});
+
+describe('rollback-only exemptions and scopes', () => {
+  scenario(
+    'O16',
+    'a caught failure of a readOnly inner call does not mark the outer rollback-only',
+    added('§6'),
+    async () => {
+      await runInTransaction(async () => {
+        await ledger.write('outer');
+        await swallow(
+          runInTransaction(
+            async () => {
+              await ledger.repository.count();
+              throw new Abort();
+            },
+            { readOnly: true },
+          ),
+        );
+      });
+
+      expect(await ledger.committedLabels()).toEqual(['outer']);
+    },
+  );
+
+  scenario(
+    'O17',
+    'a caught REQUIRED failure inside a NESTED call rolls back only that NESTED call',
+    added('§6'),
+    async () => {
+      let nestedOutcome: Promise<unknown> | undefined;
+
+      await runInTransaction(async () => {
+        await ledger.write('outer');
+        nestedOutcome = runWith('nested', async () => {
+          await ledger.write('nested');
+          await swallow(failingInner('required', 'inner'));
+        });
+        await swallow(nestedOutcome);
+      });
+
+      await expectUnexpectedRollback(nestedOutcome as Promise<unknown>);
+      expect(await ledger.committedLabels()).toEqual(['outer']);
+    },
+  );
+
+  scenario(
+    'O18',
+    'a failed NESTED call inside a plain REQUIRED call rolls back only the NESTED work',
+    added('§6'),
+    async () => {
+      await runInTransaction(async () => {
+        await ledger.write('outer');
+        await runWith('required', async () => {
+          await ledger.write('middle');
+          await swallow(failingInner('nested', 'nested'));
+        });
+      });
+
+      expect(await ledger.committedLabels()).toEqual(['middle', 'outer']);
+    },
+  );
+
+  scenario(
+    'O19',
+    'a noRollbackFor function that throws rolls back and rejects with the original error',
+    added('§9'),
+    async () => {
+      const brokenPredicate = () => {
+        throw new TypeError('broken predicate');
+      };
+
+      await expectToAbort(() => ledger.write('a'), { noRollbackFor: brokenPredicate });
+
+      expect(await ledger.committedLabels()).toEqual([]);
+      await runInTransaction(() => ledger.write('next'));
+      expect(await ledger.committedLabels()).toEqual(['next']);
+    },
+  );
+
+  scenario(
+    'O20',
+    'a failed dataSource.transaction() rolls back its work even when the outer lists the error in noRollbackFor',
+    added('§9'),
+    async () => {
+      await runInTransaction(
+        async () => {
+          await swallow(
+            ledger.dataSource.transaction(async (manager) => {
+              await manager.insert('Entry', { label: 'declined' });
+              throw new PaymentDeclined();
+            }),
+          );
+          await ledger.write('after');
+        },
+        { noRollbackFor: [PaymentDeclined] },
+      );
+
+      expect(await ledger.committedLabels()).toEqual(['after']);
+    },
+  );
+
+  scenario(
+    'O21',
+    'a noRollbackFor list with an undefined entry rolls back and rejects with the original error',
+    added('§9'),
+    async () => {
+      const brokenList = [undefined as unknown as typeof PaymentDeclined, PaymentDeclined];
+
+      await expectToAbort(() => ledger.write('a'), { noRollbackFor: brokenList });
+
+      expect(await ledger.committedLabels()).toEqual([]);
+      await runInTransaction(() => ledger.write('next'));
+      expect(await ledger.committedLabels()).toEqual(['next']);
     },
   );
 });

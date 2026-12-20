@@ -1,0 +1,35 @@
+import type { NoRollbackFor } from './options';
+import type { Transaction } from './transaction';
+
+export interface RollbackOnly {
+  cause: unknown;
+}
+
+export interface RollbackUnit {
+  readonly transaction: Transaction;
+  readonly rollbackOnly: RollbackOnly | undefined;
+  markRollbackOnly(cause: unknown): void;
+}
+
+export const markRollbackOnly = (
+  unit: { rollbackOnly: RollbackOnly | undefined },
+  cause: unknown,
+) => {
+  unit.rollbackOnly ??= { cause };
+};
+
+const isExemptBy = (noRollbackFor: NoRollbackFor, error: unknown) => {
+  if (typeof noRollbackFor === 'function') return noRollbackFor(error);
+
+  return noRollbackFor.some((errorClass) => error instanceof errorClass);
+};
+
+export const rollsBackOn = (error: unknown, noRollbackFor: NoRollbackFor | undefined) => {
+  if (!noRollbackFor) return true;
+
+  try {
+    return !isExemptBy(noRollbackFor, error);
+  } catch {
+    return true;
+  }
+};
