@@ -23,7 +23,8 @@ export type DatabaseTrait =
   | 'queryStreams'
   | 'isolationStricterThanDefault'
   | 'enforcedReadOnly'
-  | 'replication';
+  | 'replication'
+  | 'rollsBackTransactionOnDeadlock';
 
 export interface TestDatabase {
   dialect: Dialect;

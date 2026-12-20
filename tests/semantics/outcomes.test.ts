@@ -636,12 +636,18 @@ const startDeadlockOpponent = async () => {
   return { loseDeadlockInside, end };
 };
 
-const writeOrderThenLoseADeadlock = async (afterTheDeadlock: () => Promise<unknown>) => {
+const writeOrderThenLoseADeadlock = async (
+  afterTheDeadlock: () => Promise<unknown>,
+  { insideNested = false } = {},
+) => {
   const opponent = await startDeadlockOpponent();
   let caughtError: unknown;
+  const loseDeadlock = async () => {
+    caughtError = await opponent.loseDeadlockInside();
+  };
 
   const result = await writeOrderThenObserve(async () => {
-    caughtError = await opponent.loseDeadlockInside();
+    await (insideNested ? swallow(runWith('nested', loseDeadlock)) : loseDeadlock());
     return afterTheDeadlock();
   });
   await opponent.end();
@@ -682,5 +688,17 @@ describe('the transaction loses a deadlock and the function catches the error', 
       expect(result).toEqual({ ...rolledBackWithoutCommit, committed: keptOnlyTheSeedRows });
     },
     { onlyOn: 'connectionPool' },
+  );
+
+  scenario(
+    'O33',
+    'inside a NESTED call on a database that rolls back the whole transaction on a deadlock, the outer rejects and nothing it wrote is kept',
+    added('§6'),
+    async () => {
+      const result = await writeOrderThenLoseADeadlock(async () => 'done', { insideNested: true });
+
+      expect(result).toEqual({ ...rolledBackWithoutCommit, committed: keptOnlyTheSeedRows });
+    },
+    { onlyOn: 'rollsBackTransactionOnDeadlock' },
   );
 });

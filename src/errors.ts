@@ -130,6 +130,8 @@ const unexpectedRollbackMessages = {
     "The transaction was rolled back because a transactional call inside it failed and its error was caught. To carry on after an inner failure, give the inner call propagation 'nested', list the error in noRollbackFor, or mark a read-only inner call with readOnly: true.",
   failedStatement:
     "The transaction was rolled back because a statement inside it failed and its error was caught: the database had already aborted the transaction, so it could not commit. To carry on after a failed statement, run it in a call with propagation 'nested'.",
+  endedByDatabase:
+    'The database rolled back the whole transaction when a statement inside it failed, as MySQL does on a deadlock, and the error was caught. Nothing the transaction wrote was saved, and no later query may run in it. Retry the whole transaction instead.',
 };
 
 export class UnexpectedRollbackError extends TransactionalError {
