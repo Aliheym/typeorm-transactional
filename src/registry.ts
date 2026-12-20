@@ -16,15 +16,6 @@ export interface Registration {
 }
 
 const registrations = new Map<DataSource, Registration>();
-let soleImplicit: DataSource | undefined;
-
-const findSoleImplicit = () => {
-  const implicit = [...registrations.entries()].filter(([, { implicit }]) => implicit);
-  if (implicit.length !== 1) return undefined;
-
-  const [[dataSource]] = implicit as [[DataSource, Registration]];
-  return dataSource;
-};
 
 export const registrationOf = (dataSource: DataSource) => registrations.get(dataSource);
 
@@ -35,17 +26,29 @@ const registerAsNewest = (dataSource: DataSource, registration: Registration) =>
 
 export const register = (dataSource: DataSource, registration: Registration) => {
   registerAsNewest(dataSource, registration);
-
-  soleImplicit = findSoleImplicit();
 };
 
 export const unregister = (dataSource: DataSource) => {
   registrations.delete(dataSource);
-
-  soleImplicit = findSoleImplicit();
 };
 
-export const soleImplicitDataSource = () => soleImplicit;
+const implicitDataSources = () =>
+  [...registrations.entries()]
+    .filter(([, registration]) => registration.implicit)
+    .map(([dataSource]) => dataSource);
+
+const onlyOne = (dataSources: DataSource[]) => {
+  if (dataSources.length !== 1) return undefined;
+
+  return dataSources[0];
+};
+
+export const soleImplicitDataSource = () => {
+  const implicit = implicitDataSources();
+  if (implicit.length === 1) return implicit[0];
+
+  return onlyOne(implicit.filter((dataSource) => dataSource.isInitialized));
+};
 
 export const defaultsOf = (dataSource: DataSource): TransactionDefaults =>
   registrationOf(dataSource)?.defaults ?? {};
