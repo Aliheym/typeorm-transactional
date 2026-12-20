@@ -185,16 +185,15 @@ const finishOwnTransaction = async <T>(
   throw ending.error;
 };
 
-const runInOwnTransaction = async <T>(call: Call<T>, joinsOuter: boolean) => {
+const runInOwnTransaction = async <T>(call: Call<T>, participant?: RollbackUnit) => {
   const { fn, options, outer, dataSource } = call;
   const transaction = new Transaction(options, dataSource);
-  const participant = joinsOuter ? innermostUnit(outer) : undefined;
   const scope: Scope = {
     kind: 'transaction',
     outer,
     dataSource,
     transaction,
-    prefersOuterTransactions: joinsOuter,
+    prefersOuterTransactions: participant !== undefined,
   };
 
   const result = await settle(async () => runInScope(scope, fn));
@@ -238,14 +237,14 @@ const assertIsolationOnTheOnlyDataSource = (options: TransactionOptions, outer: 
 };
 
 const runRequired = <T>(call: Call<T>, active: RollbackUnit | undefined) => {
-  const isPlain = call.dataSource === undefined;
-  if (active && !isPlain) return runJoined(call, active);
+  if (!active) return runInOwnTransaction(call);
 
-  if (isLive(active)) assertIsolationOnTheOnlyDataSource(call.options, active);
+  const isNamed = call.dataSource !== undefined;
+  if (isNamed) return runJoined(call, active);
 
-  const outerFinished = active !== undefined && !isLive(active);
+  assertIsolationOnTheOnlyDataSource(call.options, active);
 
-  return runInOwnTransaction(call, isPlain && !outerFinished);
+  return runInOwnTransaction(call, active);
 };
 
 const runSupports = <T>(call: Call<T>, active: RollbackUnit | undefined) => {
@@ -261,7 +260,7 @@ const runMandatory = <T>(call: Call<T>, active: RollbackUnit | undefined) => {
 };
 
 const runNever = <T>(call: Call<T>, active: RollbackUnit | undefined) => {
-  if (isLive(active)) throw new TransactionNotAllowedError();
+  if (active) throw new TransactionNotAllowedError();
 
   return runSuspended(call);
 };
@@ -269,7 +268,7 @@ const runNever = <T>(call: Call<T>, active: RollbackUnit | undefined) => {
 const runNestedOrOwn = <T>(call: Call<T>, active: RollbackUnit | undefined) => {
   if (active) return runNested(call, active);
 
-  return runInOwnTransaction(call, false);
+  return runInOwnTransaction(call);
 };
 
 export const runInTransaction = async <T>(
@@ -283,7 +282,8 @@ export const runInTransaction = async <T>(
   const dataSource = resolveOptionalDataSource(options);
   const call: Call<T> = { fn, options, outer, dataSource };
   const propagation = options.propagation ?? 'required';
-  const active = activeUnit(outer, dataSource, propagation);
+  const unit = activeUnit(outer, dataSource, propagation);
+  const active = isLive(unit) ? unit : undefined;
 
   switch (propagation) {
     case 'required':
@@ -297,7 +297,7 @@ export const runInTransaction = async <T>(
     case 'notSupported':
       return runSuspended(call);
     case 'requiresNew':
-      return runInOwnTransaction(call, false);
+      return runInOwnTransaction(call);
     case 'nested':
       return runNestedOrOwn(call, active);
   }

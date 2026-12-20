@@ -1,5 +1,5 @@
 import type { DataSource, EntityManager, QueryRunner } from 'typeorm';
-
+import { assertTheOneConnectionIsFree } from './connection';
 import { currentScope } from './context';
 import { fromTypeormIsolationLevel, type TypeormIsolationLevel } from './dialect';
 import { CrossDatabaseError } from './errors';
@@ -85,6 +85,8 @@ const routeQueryRunners = (dataSource: DataSource) => {
         describeDataSource(dataSource),
       );
     }
+
+    assertTheOneConnectionIsFree(dataSource);
 
     return createQueryRunner(mode);
   };

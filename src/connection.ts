@@ -30,6 +30,14 @@ const ignore = () => {};
 
 const scopeOwnedTransactionDepth = 1;
 
+export const assertTheOneConnectionIsFree = (dataSource: DataSource, own?: Transaction) => {
+  const dialect = dialectOf(dataSource);
+  if (!dialect.sharesOneQueryRunner) return;
+
+  const enclosingHoldsIt = enclosingTransactionHolds(currentScope(), own, dataSource);
+  if (enclosingHoldsIt) throw new SingleConnectionError(dialect.type);
+};
+
 const callerIsInside = (layer: SavepointLayer) => isInsideLayer(currentScope(), layer);
 
 export class TransactionConnection {
@@ -38,7 +46,7 @@ export class TransactionConnection {
   private readonly inFlight = new Set<Promise<unknown>>();
   private readonly views = new WeakSet<QueryRunner>();
   private began: Promise<void> | undefined;
-  private startedTransaction = false;
+  holdsConnection = false;
   private endTurn = ignore;
 
   constructor(
@@ -53,10 +61,6 @@ export class TransactionConnection {
 
   get isFinished() {
     return this.transaction.isFinished;
-  }
-
-  get hasBegun() {
-    return this.began !== undefined;
   }
 
   createQueryRunner(): QueryRunner {
@@ -86,10 +90,10 @@ export class TransactionConnection {
 
   openSavepoint(view: QueryRunnerView, isolationLevel: TypeormIsolationLevel) {
     return this.track(async () => {
+      await this.enter();
+
       const requestedLevel = fromTypeormIsolationLevel(isolationLevel);
       assertJoinableIsolation(requestedLevel, this.transaction);
-
-      await this.enter();
 
       return this.savepoints.openForView(view, isolationLevel);
     });
@@ -141,20 +145,13 @@ export class TransactionConnection {
 
   private ensureBegun() {
     if (!this.began) {
-      this.assertTheOneConnectionIsFree();
+      assertTheOneConnectionIsFree(this.dataSource, this.transaction);
       this.transaction.claim(this.dataSource);
+      this.holdsConnection = true;
       this.began = this.begin();
     }
 
     return this.began;
-  }
-
-  private assertTheOneConnectionIsFree() {
-    if (!this.dialect.sharesOneQueryRunner) return;
-
-    const scope = currentScope();
-    const enclosingHoldsIt = enclosingTransactionHolds(scope, this.transaction, this.dataSource);
-    if (enclosingHoldsIt) throw new SingleConnectionError(this.dialect.type);
   }
 
   private async begin() {
@@ -180,13 +177,12 @@ export class TransactionConnection {
     if (statements.beforeBegin) await this.runner.query(statements.beforeBegin);
 
     await this.runner.startTransaction(toTypeormIsolationLevel(isolationLevel));
-    this.startedTransaction = true;
 
     if (statements.afterBegin) await this.runner.query(statements.afterBegin);
   }
 
   private async abandon() {
-    if (this.startedTransaction) await this.rollbackEverything().catch(ignore);
+    await this.rollbackEverything().catch(ignore);
 
     await this.release();
   }
@@ -237,6 +233,7 @@ export class TransactionConnection {
   private async release() {
     if (!this.dialect.sharesOneQueryRunner) await this.runner.release();
 
+    this.holdsConnection = false;
     this.endTurn();
   }
 }

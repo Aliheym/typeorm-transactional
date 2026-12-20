@@ -1,7 +1,7 @@
 import { describe, expect } from 'vitest';
 
 import { added, change, same, scenario } from './support/intent';
-import { useLedgers } from './support/ledger';
+import { failNextTransactionStart, SubscriberFailure, useLedgers } from './support/ledger';
 import { Abort, expectToAbort, expectTransactionalError, swallow } from './support/outcomes';
 import { byVersion, forVersion, subject } from './support/subject';
 
@@ -440,6 +440,53 @@ describe('ways of reaching the database inside a transaction', () => {
       });
 
       expect(await ledger.committedLabels()).toEqual(['kept']);
+    },
+  );
+
+  scenario(
+    'A29',
+    "a QueryRunner's first use asking for a stricter isolation level is rejected with two DataSources enabled",
+    added('§6'),
+    async () => {
+      const outcome = runInTransaction(async () => {
+        const queryRunner = ledger.dataSource.createQueryRunner();
+        await queryRunner.startTransaction('SERIALIZABLE');
+      });
+
+      await expectTransactionalError(outcome, 'IsolationLevelMismatchError');
+    },
+  );
+
+  scenario(
+    'A30',
+    'a BEGIN that fails after the database started the transaction leaves no transaction open on the connection',
+    added('§5'),
+    async () => {
+      failNextTransactionStart();
+      await expect(runInTransaction(() => ledger.write('a'))).rejects.toMatchObject({
+        cause: expect.any(SubscriberFailure),
+      });
+
+      await ledger.write('outside');
+
+      expect(await ledger.isCommitted('outside')).toBe(true);
+    },
+  );
+
+  scenario(
+    'A31',
+    'a savepoint that fails after the database created it is rolled back and the outer still commits',
+    added('§5'),
+    async () => {
+      await runInTransaction(async () => {
+        await ledger.write('outer');
+        failNextTransactionStart();
+        await expect(
+          ledger.dataSource.transaction((manager) => manager.insert('Entry', { label: 'inner' })),
+        ).rejects.toBeInstanceOf(SubscriberFailure);
+      });
+
+      expect(await ledger.committedLabels()).toEqual(['outer']);
     },
   );
 });

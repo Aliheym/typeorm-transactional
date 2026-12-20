@@ -20,6 +20,7 @@ export interface TransactionOptions {
 
 export interface SetupOptions {
   implicit?: boolean;
+  isolationLevel?: IsolationLevel;
 }
 
 export interface Subject {

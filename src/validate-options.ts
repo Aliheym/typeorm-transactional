@@ -22,12 +22,16 @@ const assertOneOf = (
   option: string,
   constants: Record<string, string>,
   constantsName: string,
-  value: string | undefined,
+  value: unknown,
 ) => {
-  const isKnown = value === undefined || Object.values(constants).includes(value);
+  const isUnset = value === undefined || value === null;
+  if (isUnset) return;
+
+  const isKnown = Object.values<unknown>(constants).includes(value);
   if (isKnown) return;
 
-  throw new InvalidOptionError(option, value, fixFor(value, constants, constantsName));
+  const spelling = String(value);
+  throw new InvalidOptionError(option, spelling, fixFor(spelling, constants, constantsName));
 };
 
 export const assertValidOptions = (options: TransactionOptions) => {

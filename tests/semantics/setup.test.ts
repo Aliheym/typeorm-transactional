@@ -3,7 +3,7 @@ import { describe, expect } from 'vitest';
 import { added, scenario } from './support/intent';
 import { useLedgers } from './support/ledger';
 import { expectToAbort, expectTransactionalError } from './support/outcomes';
-import { type Propagation, subject } from './support/subject';
+import { type IsolationLevel, type Propagation, subject } from './support/subject';
 
 const { runInTransaction } = subject;
 
@@ -119,6 +119,20 @@ describe('enabling transactions on a DataSource', () => {
       );
 
       expect(error.message).toContain("'requiresNew'");
+    },
+  );
+
+  scenario(
+    'S08',
+    'a 0.x isolation spelling in the DataSource defaults is rejected when enabling',
+    added('§8'),
+    async () => {
+      const enabling = async () =>
+        subject.enableTransactional(ledger.dataSource, 'default', {
+          isolationLevel: 'SERIALIZABLE' as IsolationLevel,
+        });
+
+      await expectTransactionalError(enabling(), 'InvalidOptionError');
     },
   );
 });

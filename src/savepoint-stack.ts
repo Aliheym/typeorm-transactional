@@ -70,7 +70,7 @@ export class SavepointStack {
     try {
       await this.runner.startTransaction(isolationLevel);
     } catch (error) {
-      this.forget(savepoint);
+      await this.undoPartialOpen(savepoint);
       throw error;
     }
 
@@ -130,12 +130,20 @@ export class SavepointStack {
     if (outcome === 'commit') throw new ParallelSavepointError();
 
     try {
-      while (transactionDepthOf(this.runner) >= savepoint.level) {
-        await this.runner.rollbackTransaction();
-      }
+      await this.rollbackDownTo(savepoint.level);
     } finally {
       this.forgetEnded();
     }
+  }
+
+  private async undoPartialOpen(savepoint: Savepoint) {
+    this.forget(savepoint);
+
+    await this.rollbackDownTo(savepoint.level);
+  }
+
+  private async rollbackDownTo(level: number) {
+    while (transactionDepthOf(this.runner) >= level) await this.runner.rollbackTransaction();
   }
 
   private forget(savepoint: Savepoint) {
