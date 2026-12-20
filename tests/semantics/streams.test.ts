@@ -263,10 +263,11 @@ describe('a stream that is still being read when the transactional call returns'
         stream.pipe(sink);
       });
 
+      const settled = settleWithin3s(outcome);
       await delay(50);
       await killConnection(connectionId);
 
-      const result = await settleWithin3s(outcome);
+      const result = await settled;
       stream?.destroy();
       if (result !== HUNG) await swallow(outcome);
 
