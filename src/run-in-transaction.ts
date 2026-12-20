@@ -94,8 +94,17 @@ const reportHookError: HookErrorHandler = (error) => {
   console.error('typeorm-transactional: a transaction hook failed', error);
 };
 
-const hookErrorHandlerOf = (settings: TransactionDefaults): HookErrorHandler =>
-  settings.onHookError ?? reportHookError;
+const hookErrorHandlerOf = (settings: TransactionDefaults): HookErrorHandler => {
+  const handle = settings.onHookError ?? reportHookError;
+
+  return (error) => {
+    try {
+      handle(error);
+    } catch (handlerError) {
+      reportHookError(handlerError);
+    }
+  };
+};
 
 const completionOf = (ending: Ending<unknown>): Completion => {
   if (ending.failed) return { status: 'rolledBack', error: ending.error };
@@ -105,18 +114,21 @@ const completionOf = (ending: Ending<unknown>): Completion => {
 
 const runBeforeCommitHooks = async <T>(
   ending: Ending<T>,
+  willCommit: boolean,
   scope: Scope,
   hooks: HookCollection,
   unit?: RollbackUnit,
 ): Promise<Ending<T>> => {
-  const hasNothingToRun = ending.failed || hooks.isEmpty;
+  const hasNothingToRun = !willCommit || hooks.isEmpty;
   if (hasNothingToRun) return ending;
 
   const beforeCommit = await settle(async () => runInScope(scope, () => hooks.runBeforeCommit()));
   if (!beforeCommit.failed) return ending;
 
   unit?.markRollbackOnly(beforeCommit.error);
-  return beforeCommit;
+
+  const committedFailure = ending.failed ? ending.error : undefined;
+  return { failed: true, error: withCause(beforeCommit.error, committedFailure) };
 };
 
 const runAfterHooksWithoutScope = async (
@@ -141,7 +153,7 @@ const runSuspended = async <T>({ fn, options, outer, dataSource }: Call<T>) => {
   const scope: Scope = { kind: 'suspended', outer, dataSource, hooks };
 
   const result = await settle(async () => runInScope(scope, fn));
-  const ending = await runBeforeCommitHooks(result, scope, hooks);
+  const ending = await runBeforeCommitHooks(result, !result.failed, scope, hooks);
 
   const settingsOf = () => settingsForCall(options, dataSource);
   await runAfterHooksWithoutScope(hooks, completionOf(ending), settingsOf);
@@ -260,8 +272,10 @@ const finishOwnTransaction = async <T>(
   participant: RollbackUnit | undefined,
 ) => {
   const committable = withRollbackOnly(result, transaction);
+  const willCommit = outcomeAfter(committable, options, transaction) === 'commit';
   const afterBeforeCommit = await runBeforeCommitHooks(
     committable,
+    willCommit,
     scope,
     transaction.hooks,
     transaction,

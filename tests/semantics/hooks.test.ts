@@ -375,6 +375,52 @@ describe('beforeCommit vetoes', () => {
   );
 });
 
+describe('beforeCommit with noRollbackFor and onHookError', () => {
+  scenario(
+    'H30',
+    'an error matched by noRollbackFor still runs beforeCommit before the commit',
+    added('§7'),
+    async () => {
+      const { events, record } = createRecorder();
+      const failure = new Abort();
+
+      const outcome = runInTransaction(
+        async () => {
+          beforeCommit(record('before'));
+          afterCommit(record('commit'));
+          await ledger.write('kept');
+          throw failure;
+        },
+        { noRollbackFor: [Abort] },
+      );
+
+      await expect(outcome).rejects.toBe(failure);
+      await hooksDrained();
+
+      expect(events).toEqual(['before', 'commit']);
+      expect(await ledger.committedLabels()).toEqual(['kept']);
+    },
+  );
+
+  scenario('H31', 'an onHookError that throws does not reject the call', added('§7'), async () => {
+    const outcome = await runInTransaction(
+      async () => {
+        afterCommit(() => {
+          throw new Abort();
+        });
+        return 'done';
+      },
+      {
+        onHookError: () => {
+          throw new Abort();
+        },
+      },
+    );
+
+    expect(outcome).toBe('done');
+  });
+});
+
 describe('hooks across propagation', () => {
   scenario(
     'H15',
