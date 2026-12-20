@@ -97,6 +97,9 @@ const wrapDecorated = (member: Member, options: TransactionOptions) => {
 const isExcluded = (key: string | symbol, exclude: readonly (string | symbol)[]) =>
   key === 'constructor' || nestLifecycleMethods.has(key) || exclude.includes(key);
 
+const isAsyncFunction = (value: unknown): value is AnyMethod =>
+  Object.prototype.toString.call(value) === '[object AsyncFunction]';
+
 const wrapOwnMethods = (
   prototype: object,
   options: TransactionOptions,
@@ -105,11 +108,11 @@ const wrapOwnMethods = (
   for (const key of Reflect.ownKeys(prototype)) {
     const descriptor = Object.getOwnPropertyDescriptor(prototype, key) as PropertyDescriptor;
     const method: unknown = descriptor.value;
-    if (typeof method !== 'function' || isExcluded(key, exclude)) continue;
+    if (!isAsyncFunction(method) || isExcluded(key, exclude)) continue;
 
     if (isDecoratedOnItsOwn(prototype, key, method)) continue;
 
-    const wrapped = wrapKeepingMetadata(method as AnyMethod, options);
+    const wrapped = wrapKeepingMetadata(method, options);
     Object.defineProperty(prototype, key, { ...descriptor, value: wrapped });
   }
 };

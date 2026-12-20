@@ -1,14 +1,10 @@
 import 'reflect-metadata';
 
-import { Writable } from 'node:stream';
-
 import type { DataSource } from 'typeorm';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { isTransactionalError } from '../../src/errors';
 import { afterCommit } from '../../src/hooks';
-import type { Propagation } from '../../src/options';
-import { runInTransaction } from '../../src/run-in-transaction';
 import { disableTransactional, enableTransactional } from '../../src/setup';
 import { SkipTransactional, Transactional } from '../../src/transactional';
 import { wrapInTransaction } from '../../src/wrap-in-transaction';
@@ -99,7 +95,9 @@ describe.each(modes)('@Transactional() with $mode decorators', ({ onMethod, onCl
     expect(Reflect.getMetadata('path', Controller.prototype.list)).toBe('/items');
   });
 
-  it('on a class, runs every own promise-returning method in a scope', async () => {
+  it('on a class, runs async methods in a scope and leaves every other method untouched', async () => {
+    const failure = new Error('sync');
+
     class Service {
       async read() {
         return runsInScope();
@@ -108,29 +106,25 @@ describe.each(modes)('@Transactional() with $mode decorators', ({ onMethod, onCl
       find() {
         return Promise.resolve(runsInScope());
       }
-    }
-    onClass(Transactional(), Service);
 
-    expect(await new Service().read()).toBe(true);
-    expect(await new Service().find()).toBe(true);
-  });
-
-  it('on a class, passes a synchronous return value and a synchronous throw straight through', () => {
-    const failure = new Error('sync');
-
-    class Service {
       label() {
-        return 'label';
+        return runsInScope();
       }
 
       fail(): never {
         throw failure;
       }
+
+      async *stream() {
+        yield runsInScope();
+      }
     }
+    const { find, label, fail, stream } = Service.prototype;
     onClass(Transactional(), Service);
 
-    expect(new Service().label()).toBe('label');
-    expect(() => new Service().fail()).toThrow(failure);
+    expect(await new Service().read()).toBe(true);
+    expect([Service.prototype.find, Service.prototype.label]).toEqual([find, label]);
+    expect([Service.prototype.fail, Service.prototype.stream]).toEqual([fail, stream]);
   });
 
   it('on a class, leaves the constructor, accessors, Nest lifecycle methods and exclude alone', async () => {
@@ -174,62 +168,32 @@ describe.each(modes)('@Transactional() with $mode decorators', ({ onMethod, onCl
     expect(Service.prototype.independent).toBe(independent);
   });
 
-  it('on a class, a synchronous throw the caller catches does not roll back the caller', async () => {
-    class Parser {
-      parse(): never {
-        throw new Error('bad input');
+  it('rejects, rather than throws, when a decorated async method cannot start', async () => {
+    class Service {
+      async write() {
+        return 'written';
       }
     }
-    onClass(Transactional(), Parser);
+    onMethod(Transactional({ propagation: 'mandatory' }), Service.prototype, 'write');
 
-    const outcome = runInTransaction(async () => {
-      try {
-        new Parser().parse();
-      } catch {
-        return 'handled';
-      }
-    });
-
-    await expect(outcome).resolves.toBe('handled');
+    let outcome: Promise<string> | undefined;
+    expect(() => {
+      outcome = new Service().write();
+    }).not.toThrow();
+    await expect(outcome).rejects.toMatchObject({ code: 'TRANSACTIONAL_REQUIRED' });
   });
 
-  it('on a class, a call that cannot start throws synchronously, even from a synchronous method', () => {
+  it('leaves synchronous methods of a decorated class usable without any setup', () => {
+    disableTransactional(dataSource);
+
     class Service {
       label() {
         return 'label';
       }
     }
-    onClass(Transactional({ propagation: 'mandatory' }), Service);
-
-    expect(() => new Service().label()).toThrow(
-      expect.objectContaining({ code: 'TRANSACTIONAL_REQUIRED' }),
-    );
-  });
-
-  it('on a class, passes a writable stream such as an HTTP response straight through', () => {
-    const response = new Writable();
-
-    class Controller {
-      reply() {
-        return response;
-      }
-    }
-    onClass(Transactional(), Controller);
-
-    expect(new Controller().reply()).toBe(response);
-  });
-
-  it('on a class, rejects an Observable-like return value synchronously', () => {
-    class Service {
-      watch() {
-        return { subscribe: () => undefined };
-      }
-    }
     onClass(Transactional(), Service);
 
-    expect(() => new Service().watch()).toThrow(
-      expect.objectContaining({ code: 'TRANSACTIONAL_UNSUPPORTED_RETURN_VALUE' }),
-    );
+    expect(new Service().label()).toBe('label');
   });
 });
 
@@ -253,49 +217,6 @@ describe('@Transactional() on a class with legacy decorators stacked on a method
 
     expect(await new Service().skipped()).toBe(false);
   });
-});
-
-describe('a synchronous method under every propagation', () => {
-  const syncLabel = (propagation: Propagation) => {
-    class Service {
-      label() {
-        return `label:${propagation}`;
-      }
-    }
-    (Transactional({ propagation }) as (target: object) => void)(Service);
-
-    return new Service().label();
-  };
-
-  const outside: Propagation[] = [
-    'required',
-    'requiresNew',
-    'nested',
-    'supports',
-    'notSupported',
-    'never',
-  ];
-  const inside: Propagation[] = [
-    'required',
-    'requiresNew',
-    'nested',
-    'supports',
-    'notSupported',
-    'mandatory',
-  ];
-
-  it.each(outside)('returns its value synchronously outside a transaction: %s', (propagation) => {
-    expect(syncLabel(propagation)).toBe(`label:${propagation}`);
-  });
-
-  it.each(inside)(
-    'returns its value synchronously inside a transaction: %s',
-    async (propagation) => {
-      const label = await runInTransaction(async () => syncLabel(propagation));
-
-      expect(label).toBe(`label:${propagation}`);
-    },
-  );
 });
 
 describe('Transactional() arguments', () => {

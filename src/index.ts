@@ -20,7 +20,6 @@ export {
   UnfinishedSavepointError,
   UnknownDataSourceError,
   UnsupportedDataSourceError,
-  UnsupportedReturnValueError,
 } from './errors';
 export type { Completion } from './hook-collection';
 export {

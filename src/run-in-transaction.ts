@@ -32,7 +32,7 @@ interface Call<T> {
   dataSource: DataSource | undefined;
 }
 
-export type Ending<T> = { failed: false; value: T } | { failed: true; error: unknown };
+type Ending<T> = { failed: false; value: T } | { failed: true; error: unknown };
 
 const settle = async <T>(work: () => Promise<T>): Promise<Ending<T>> => {
   try {
@@ -161,8 +161,9 @@ const runSuspended = async <T>({ fn, options, outer, dataSource }: Call<T>) => {
   return valueOrThrow(ending);
 };
 
-const runInJoinedScope = async <T>(call: Call<T>, unit: RollbackUnit) => {
+const runJoined = async <T>(call: Call<T>, unit: RollbackUnit) => {
   const { fn, options, outer, dataSource } = call;
+  assertCanJoin(options, unit);
 
   try {
     return await runInScope({ kind: 'joined', outer, dataSource, unit }, fn);
@@ -173,12 +174,6 @@ const runInJoinedScope = async <T>(call: Call<T>, unit: RollbackUnit) => {
   }
 };
 
-const runJoined = <T>(call: Call<T>, unit: RollbackUnit) => {
-  assertCanJoin(call.options, unit);
-
-  return runInJoinedScope(call, unit);
-};
-
 const endingAfterLayerEnd = <T>(ending: Ending<T>, layerEnd: Ending<void>): Ending<T> => {
   if (!layerEnd.failed) return ending;
 
@@ -187,8 +182,10 @@ const endingAfterLayerEnd = <T>(ending: Ending<T>, layerEnd: Ending<void>): Endi
   return { failed: true, error: withCause(ending.error, layerEnd.error) };
 };
 
-const runInSavepoint = async <T>(call: Call<T>, parent: RollbackUnit) => {
+const runNested = async <T>(call: Call<T>, parent: RollbackUnit) => {
   const { fn, options, outer, dataSource } = call;
+  assertCanJoin(options, parent);
+
   const layer = new SavepointLayer(parent.transaction);
   const result = await settle(async () =>
     runInScope({ kind: 'nested', outer, dataSource, layer }, fn),
@@ -372,19 +369,16 @@ const runNever = <T>(call: Call<T>, active: RollbackUnit | undefined) => {
   return runSuspended(call);
 };
 
-const runNested = <T>(call: Call<T>, parent: RollbackUnit) => {
-  assertCanJoin(call.options, parent);
-
-  return runInSavepoint(call, parent);
-};
-
 const runNestedOrOwn = <T>(call: Call<T>, active: RollbackUnit | undefined) => {
   if (active) return runNested(call, active);
 
   return runInOwnTransaction(call);
 };
 
-export const startInTransaction = <T>(fn: Work<T>, options: TransactionOptions): Promise<T> => {
+export const runInTransaction = async <T>(
+  fn: Work<T>,
+  options: TransactionOptions = {},
+): Promise<T> => {
   assertAnyDataSourceEnabled();
   assertValidOptions(options);
 
@@ -412,8 +406,3 @@ export const startInTransaction = <T>(fn: Work<T>, options: TransactionOptions):
       return runNestedOrOwn(call, active);
   }
 };
-
-export const runInTransaction = async <T>(
-  fn: Work<T>,
-  options: TransactionOptions = {},
-): Promise<T> => startInTransaction(fn, options);
