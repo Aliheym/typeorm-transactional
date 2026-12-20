@@ -33,7 +33,6 @@ export interface CurrentTransaction {
 export interface Subject {
   version: Version;
   pendingCases?: ReadonlySet<string>;
-  skippedCases?: ReadonlySet<string>;
   TransactionalError: abstract new (...args: never[]) => Error;
   enableTransactional(dataSource: DataSource, name: string, options?: SetupOptions): void;
   disableTransactional(dataSource: DataSource): void;

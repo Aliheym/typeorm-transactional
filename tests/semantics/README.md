@@ -33,8 +33,6 @@ skipped elsewhere, with the condition in its name. On SQLite, for example, every
 that need two transactions at once give way to SQLite cases (P23, C20, C21).
 
 `pendingCases` entries can name one database: `O31:mysql` is an expected failure on MySQL only.
-`skippedCases` works the same way for a case that can't run there yet, such as one that leaves an
-unhandled rejection behind.
 
 The 0.6 subject runs on Postgres and MySQL. On SQLite, 0.6 shares the one connection between
 transactions and loses writes, which the 1.0 cases already describe.

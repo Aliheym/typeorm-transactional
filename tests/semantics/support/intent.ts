@@ -58,7 +58,6 @@ const appliesToDatabase = ({ onlyOn, notOn }: ScenarioOptions) => {
 const testFor = (id: string, intent: Intent, options: ScenarioOptions) => {
   if (!appliesToSubject(intent)) return it.skip;
   if (!appliesToDatabase(options)) return it.skip;
-  if (isListed(id, subject.skippedCases)) return it.skip;
 
   return isListed(id, subject.pendingCases) ? it.fails : it;
 };
