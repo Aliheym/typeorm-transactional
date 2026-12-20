@@ -12,11 +12,13 @@ import {
 import {
   ParallelSavepointError,
   SingleConnectionError,
+  StreamLeftOpenError,
   TransactionBeginError,
   UnexpectedRollbackError,
   UnfinishedSavepointError,
 } from './errors';
 import { assertJoinableIsolation } from './isolation';
+import { OpenStreams } from './open-streams';
 import type { TransactionDefaults } from './options';
 import { QueryRunnerView } from './query-runner-view';
 import { describeDataSource } from './registry';
@@ -62,6 +64,7 @@ export class TransactionConnection {
   private readonly dialect: Dialect;
   private readonly savepoints: SavepointStack;
   private readonly inFlight = new Set<Promise<unknown>>();
+  private readonly openStreams = new OpenStreams();
   private readonly views = new WeakSet<QueryRunner>();
   private began: Promise<void> | undefined;
   holdsConnection = false;
@@ -103,7 +106,10 @@ export class TransactionConnection {
       await this.enter();
       this.savepoints.assertCallerIsInsideOpenSavepoints();
 
-      return this.runOnRunner(method, args);
+      const result = await this.runOnRunner(method, args);
+      if (method === 'stream') this.openStreams.watch(result);
+
+      return result;
     });
   }
 
@@ -237,7 +243,13 @@ export class TransactionConnection {
   }
 
   private async finishTransaction(outcome: Outcome) {
+    const leftStreamsOpen = this.openStreams.destroyUnread();
     if (outcome === 'rollback') return this.rollbackEverything();
+
+    if (leftStreamsOpen) {
+      await this.rollbackEverything();
+      throw new StreamLeftOpenError(describeDataSource(this.dataSource));
+    }
 
     try {
       this.assertSavepointsUsedInOrder();

@@ -11,6 +11,7 @@ export {
   ParallelSavepointError,
   RollbackRequestedError,
   SingleConnectionError,
+  StreamLeftOpenError,
   TransactionAlreadyFinishedError,
   TransactionalError,
   type TransactionalErrorCode,
