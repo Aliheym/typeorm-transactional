@@ -11,8 +11,10 @@ export type Outcome = 'commit' | 'rollback';
 
 export type CreateQueryRunner = (mode?: ReplicationMode) => QueryRunner;
 
-const withoutUndefined = <T extends object>(values: T) => {
-  const definedEntries = Object.entries(values).filter(([, value]) => value !== undefined);
+const withoutUnset = <T extends object>(values: T) => {
+  const definedEntries = Object.entries(values).filter(
+    ([, value]) => value !== undefined && value !== null,
+  );
 
   return Object.fromEntries(definedEntries) as T;
 };
@@ -38,7 +40,7 @@ export class Transaction implements RollbackUnit {
     options: TransactionOptions,
     private claimedBy: DataSource | undefined,
   ) {
-    this.ownSettings = withoutUndefined(options);
+    this.ownSettings = withoutUnset(options);
   }
 
   get dataSource() {
@@ -81,8 +83,6 @@ export class Transaction implements RollbackUnit {
   }
 
   holdsConnectionOn(dataSource: DataSource) {
-    if (this.finished) return false;
-
     return this.connections.get(dataSource)?.holdsConnection ?? false;
   }
 

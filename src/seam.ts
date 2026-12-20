@@ -1,5 +1,5 @@
 import type { DataSource, EntityManager, QueryRunner } from 'typeorm';
-import { assertTheOneConnectionIsFree } from './connection';
+import { assertCanQueryOutsideTransactions } from './connection';
 import { currentScope } from './context';
 import { fromTypeormIsolationLevel, type TypeormIsolationLevel } from './dialect';
 import { CrossDatabaseError } from './errors';
@@ -86,7 +86,7 @@ const routeQueryRunners = (dataSource: DataSource) => {
       );
     }
 
-    assertTheOneConnectionIsFree(dataSource);
+    assertCanQueryOutsideTransactions(dataSource);
 
     return createQueryRunner(mode);
   };
@@ -99,11 +99,7 @@ const nestNewManagerTransactions = (dataSource: DataSource, transaction: Manager
 
   const withNestedTransactions = (queryRunner?: QueryRunner) => {
     const manager = createEntityManager(queryRunner);
-    Object.defineProperty(manager, 'transaction', {
-      value: transaction,
-      configurable: true,
-      writable: true,
-    });
+    replaceOwnProperty(manager, 'transaction', transaction);
 
     return manager;
   };

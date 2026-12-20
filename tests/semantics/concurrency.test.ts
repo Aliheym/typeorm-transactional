@@ -6,6 +6,7 @@ import {
   Abort,
   expectTransactionalError,
   runWith,
+  swallowAbort,
   writeThenFailWith,
   writeWith,
 } from './support/outcomes';
@@ -14,11 +15,6 @@ import { byVersion, forVersion, type Propagation, subject } from './support/subj
 const { runInTransaction, afterCommit } = subject;
 
 const ledger = useLedger();
-
-const swallowAbort = (outcome: Promise<unknown>) =>
-  outcome.catch((error: unknown) => {
-    if (!(error instanceof Abort)) throw error;
-  });
 
 const runSiblings = (propagation: Propagation) =>
   runInTransaction(() =>
@@ -446,6 +442,29 @@ describe('concurrent transactions', () => {
       await background;
 
       expect((await ledger.committedLabels()).sort()).toEqual(['nested', 'outer', 'supports']);
+    },
+  );
+
+  scenario(
+    'C19',
+    'a NESTED call inside a plain call started by work that outlived its transaction rolls back with that plain call',
+    added('§6'),
+    async () => {
+      let backgroundError: Promise<unknown> | undefined;
+
+      await runInTransaction(async () => {
+        await ledger.write('outer');
+        backgroundError = (async () => {
+          await nextMacrotask();
+          await runInTransaction(async () => {
+            await runWith('nested', () => ledger.write('nested'));
+            throw new Abort();
+          });
+        })().catch((error: unknown) => error);
+      });
+      expect(await backgroundError).toBeInstanceOf(Abort);
+
+      expect(await ledger.committedLabels()).toEqual(['outer']);
     },
   );
 });

@@ -34,22 +34,36 @@ const createCustomRepository = (repository: Repository<Entry>) =>
 
 export class SubscriberFailure extends Error {}
 
-let failingTransactionStarts = 0;
+const pendingFailures = { start: 0, rollback: 0 };
+
+type FailingEvent = keyof typeof pendingFailures;
 
 export const failNextTransactionStart = () => {
-  failingTransactionStarts += 1;
+  pendingFailures.start += 1;
 };
 
-class FailingTransactionStartSubscriber implements EntitySubscriberInterface {
-  afterTransactionStart() {
-    if (failingTransactionStarts === 0) return;
+export const failNextTransactionRollback = () => {
+  pendingFailures.rollback += 1;
+};
 
-    failingTransactionStarts -= 1;
-    throw new SubscriberFailure();
+const failIfPending = (event: FailingEvent) => {
+  if (pendingFailures[event] === 0) return;
+
+  pendingFailures[event] -= 1;
+  throw new SubscriberFailure(event);
+};
+
+class FailingTransactionEventsSubscriber implements EntitySubscriberInterface {
+  afterTransactionStart() {
+    failIfPending('start');
+  }
+
+  beforeTransactionRollback() {
+    failIfPending('rollback');
   }
 }
 
-EventSubscriber()(FailingTransactionStartSubscriber);
+EventSubscriber()(FailingTransactionEventsSubscriber);
 
 type CustomEntryRepository = ReturnType<typeof createCustomRepository>;
 
@@ -83,7 +97,7 @@ export const useLedgers = <Name extends string>(...names: Name[]) => {
       const dataSource = new DataSource({
         ...database.dataSourceOptions(databaseName),
         entities: [EntrySchema],
-        subscribers: [FailingTransactionStartSubscriber],
+        subscribers: [FailingTransactionEventsSubscriber],
         synchronize: true,
       });
       await dataSource.initialize();

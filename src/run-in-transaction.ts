@@ -31,15 +31,13 @@ interface Call<T> {
   dataSource: DataSource | undefined;
 }
 
-type Settled<T> = { succeeded: true; value: T } | { succeeded: false; error: unknown };
-
 type Ending<T> = { failed: false; value: T } | { failed: true; error: unknown };
 
-const settle = async <T>(work: () => Promise<T>): Promise<Settled<T>> => {
+const settle = async <T>(work: () => Promise<T>): Promise<Ending<T>> => {
   try {
-    return { succeeded: true, value: await work() };
+    return { failed: false, value: await work() };
   } catch (error) {
-    return { succeeded: false, error };
+    return { failed: true, error };
   }
 };
 
@@ -57,8 +55,8 @@ const markRollbackOnlyIfItFails = (
   if (marksRollbackOnly(error, options, unit)) unit.markRollbackOnly(error);
 };
 
-const endingOf = <T>(result: Settled<T>, unit: RollbackUnit): Ending<T> => {
-  if (!result.succeeded) return { failed: true, error: result.error };
+const withRollbackOnly = <T>(result: Ending<T>, unit: RollbackUnit): Ending<T> => {
+  if (result.failed) return result;
 
   const { rollbackOnly } = unit;
   if (rollbackOnly) return { failed: true, error: new UnexpectedRollbackError(rollbackOnly.cause) };
@@ -116,7 +114,7 @@ const runNested = async <T>(call: Call<T>, parent: RollbackUnit) => {
     runInScope({ kind: 'nested', outer, dataSource, layer }, fn),
   );
 
-  const ending = endingOf(result, layer);
+  const ending = withRollbackOnly(result, layer);
   const outcome = outcomeAfter(ending, options, layer);
 
   if (!ending.failed) {
@@ -133,12 +131,12 @@ const runNested = async <T>(call: Call<T>, parent: RollbackUnit) => {
 const finishAsParticipant = async <T>(
   transaction: Transaction,
   options: TransactionOptions,
-  result: Settled<T>,
+  result: Ending<T>,
   participant: RollbackUnit,
 ) => {
   await transaction.finish('commit');
 
-  if (!result.succeeded) {
+  if (result.failed) {
     markRollbackOnlyIfItFails(result.error, options, participant);
 
     throw result.error;
@@ -166,10 +164,10 @@ const commitOrMarkParticipant = async (
 const finishOwnTransaction = async <T>(
   transaction: Transaction,
   options: TransactionOptions,
-  result: Settled<T>,
+  result: Ending<T>,
   participant: RollbackUnit | undefined,
 ) => {
-  const ending = endingOf(result, transaction);
+  const ending = withRollbackOnly(result, transaction);
   const outcome = outcomeAfter(ending, options, transaction);
   const failureCause = ending.failed ? ending.error : undefined;
 

@@ -161,13 +161,14 @@ export const isInsideLayer = (scope: Scope | undefined, layer: SavepointLayer) =
 
 export const enclosingTransactionHolds = (
   scope: Scope | undefined,
-  own: Transaction | undefined,
   dataSource: DataSource,
+  blocks: (holder: Transaction) => boolean,
 ) => {
   for (let current = scope; current; current = current.outer) {
-    if (current.kind !== 'transaction' || current.transaction === own) continue;
+    if (current.kind !== 'transaction') continue;
 
-    if (current.transaction.holdsConnectionOn(dataSource)) return true;
+    const { transaction } = current;
+    if (transaction.holdsConnectionOn(dataSource) && blocks(transaction)) return true;
   }
 
   return false;

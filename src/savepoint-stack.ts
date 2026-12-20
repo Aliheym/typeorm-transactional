@@ -5,6 +5,8 @@ import { ParallelSavepointError, TransactionAlreadyFinishedError } from './error
 import type { SavepointLayer } from './savepoint-layer';
 import type { Outcome } from './transaction';
 
+const keepOriginalError = () => {};
+
 export interface Savepoint {
   readonly opener: object;
   readonly layer: SavepointLayer | undefined;
@@ -14,6 +16,10 @@ export interface Savepoint {
 
 export const transactionDepthOf = (runner: QueryRunner) =>
   (runner as unknown as { transactionDepth: number }).transactionDepth;
+
+export const rollbackDownTo = async (runner: QueryRunner, level: number) => {
+  while (transactionDepthOf(runner) >= level) await runner.rollbackTransaction();
+};
 
 export class SavepointStack {
   private readonly savepoints: Savepoint[] = [];
@@ -70,7 +76,7 @@ export class SavepointStack {
     try {
       await this.runner.startTransaction(isolationLevel);
     } catch (error) {
-      await this.undoPartialOpen(savepoint);
+      await this.undoPartialOpen(savepoint).catch(keepOriginalError);
       throw error;
     }
 
@@ -130,7 +136,7 @@ export class SavepointStack {
     if (outcome === 'commit') throw new ParallelSavepointError();
 
     try {
-      await this.rollbackDownTo(savepoint.level);
+      await rollbackDownTo(this.runner, savepoint.level);
     } finally {
       this.forgetEnded();
     }
@@ -139,11 +145,7 @@ export class SavepointStack {
   private async undoPartialOpen(savepoint: Savepoint) {
     this.forget(savepoint);
 
-    await this.rollbackDownTo(savepoint.level);
-  }
-
-  private async rollbackDownTo(level: number) {
-    while (transactionDepthOf(this.runner) >= level) await this.runner.rollbackTransaction();
+    await rollbackDownTo(this.runner, savepoint.level);
   }
 
   private forget(savepoint: Savepoint) {

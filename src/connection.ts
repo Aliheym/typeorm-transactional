@@ -20,7 +20,12 @@ import type { TransactionDefaults } from './options';
 import { QueryRunnerView } from './query-runner-view';
 import { describeDataSource } from './registry';
 import type { SavepointLayer } from './savepoint-layer';
-import { type Savepoint, SavepointStack, transactionDepthOf } from './savepoint-stack';
+import {
+  rollbackDownTo,
+  type Savepoint,
+  SavepointStack,
+  transactionDepthOf,
+} from './savepoint-stack';
 import { enclosingTransactionHolds, isInsideLayer, savepointLayersFor } from './scope';
 import type { Outcome, Transaction } from './transaction';
 
@@ -28,14 +33,26 @@ type AnyMethod = (...args: unknown[]) => unknown;
 
 const ignore = () => {};
 
-const scopeOwnedTransactionDepth = 1;
-
-export const assertTheOneConnectionIsFree = (dataSource: DataSource, own?: Transaction) => {
+const assertNoEnclosingHolder = (
+  dataSource: DataSource,
+  blocks: (holder: Transaction) => boolean,
+) => {
   const dialect = dialectOf(dataSource);
   if (!dialect.sharesOneQueryRunner) return;
 
-  const enclosingHoldsIt = enclosingTransactionHolds(currentScope(), own, dataSource);
+  const enclosingHoldsIt = enclosingTransactionHolds(currentScope(), dataSource, blocks);
   if (enclosingHoldsIt) throw new SingleConnectionError(dialect.type);
+};
+
+const blocksEveryQuery = () => true;
+
+export const assertCanQueryOutsideTransactions = (dataSource: DataSource) =>
+  assertNoEnclosingHolder(dataSource, blocksEveryQuery);
+
+const assertCanBeginOnTheOneConnection = (dataSource: DataSource, own: Transaction) => {
+  const blocksBegin = (holder: Transaction) => holder !== own && !holder.isFinished;
+
+  assertNoEnclosingHolder(dataSource, blocksBegin);
 };
 
 const callerIsInside = (layer: SavepointLayer) => isInsideLayer(currentScope(), layer);
@@ -47,6 +64,7 @@ export class TransactionConnection {
   private readonly views = new WeakSet<QueryRunner>();
   private began: Promise<void> | undefined;
   holdsConnection = false;
+  private ownLevel = 1;
   private endTurn = ignore;
 
   constructor(
@@ -145,7 +163,7 @@ export class TransactionConnection {
 
   private ensureBegun() {
     if (!this.began) {
-      assertTheOneConnectionIsFree(this.dataSource, this.transaction);
+      assertCanBeginOnTheOneConnection(this.dataSource, this.transaction);
       this.transaction.claim(this.dataSource);
       this.holdsConnection = true;
       this.began = this.begin();
@@ -176,6 +194,7 @@ export class TransactionConnection {
 
     if (statements.beforeBegin) await this.runner.query(statements.beforeBegin);
 
+    this.ownLevel = transactionDepthOf(this.runner) + 1;
     await this.runner.startTransaction(toTypeormIsolationLevel(isolationLevel));
 
     if (statements.afterBegin) await this.runner.query(statements.afterBegin);
@@ -220,14 +239,14 @@ export class TransactionConnection {
   private assertSavepointsUsedInOrder() {
     if (this.savepoints.wasUsedInParallel) throw new ParallelSavepointError();
 
-    const openSavepoints = transactionDepthOf(this.runner) - scopeOwnedTransactionDepth;
+    const openSavepoints = transactionDepthOf(this.runner) - this.ownLevel;
     if (openSavepoints > 0) {
       throw new UnfinishedSavepointError(describeDataSource(this.dataSource), openSavepoints);
     }
   }
 
-  private async rollbackEverything() {
-    while (transactionDepthOf(this.runner) > 0) await this.runner.rollbackTransaction();
+  private rollbackEverything() {
+    return rollbackDownTo(this.runner, this.ownLevel);
   }
 
   private async release() {
