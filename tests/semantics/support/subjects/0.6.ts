@@ -43,6 +43,7 @@ const notIn06 = (feature: string): never => {
 const toWrapOptions = (options: TransactionOptions = {}): WrapInTransactionOptions => {
   if (options.readOnly !== undefined) notIn06('readOnly');
   if (options.noRollbackFor !== undefined) notIn06('noRollbackFor');
+  if (options.onHookError !== undefined) notIn06('onHookError');
 
   return {
     propagation: options.propagation && propagations[options.propagation],

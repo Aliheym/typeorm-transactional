@@ -1,6 +1,6 @@
 import { describe, expect } from 'vitest';
 
-import { added, change, open, same, scenario } from './support/intent';
+import { added, change, same, scenario } from './support/intent';
 import { captureProcessErrors, nextMacrotask } from './support/latch';
 import { useLedger } from './support/ledger';
 import { Abort, expectUnexpectedRollback, runWith, swallow } from './support/outcomes';
@@ -304,6 +304,75 @@ describe('hook errors', () => {
       expect(events).toEqual(byVersion({ '0.6': [], '1.0': ['second commit hook', 'complete'] }));
     },
   );
+
+  scenario(
+    'H24',
+    'onHookError receives the error of a failing commit hook',
+    added('§7'),
+    async () => {
+      const failure = new Abort();
+      const reported: unknown[] = [];
+
+      const outcome = await runInTransaction(
+        async () => {
+          afterCommit(() => {
+            throw failure;
+          });
+          return 'done';
+        },
+        { onHookError: (error) => reported.push(error) },
+      );
+      await hooksDrained();
+
+      expect(outcome).toBe('done');
+      expect(reported).toEqual([failure]);
+    },
+  );
+});
+
+describe('beforeCommit vetoes', () => {
+  scenario(
+    'H26',
+    'a throwing beforeCommit hook rolls back even when noRollbackFor matches its error',
+    added('§7'),
+    async () => {
+      const veto = new Abort();
+
+      const outcome = runInTransaction(
+        async () => {
+          await ledger.write('vetoed');
+          beforeCommit(() => {
+            throw veto;
+          });
+        },
+        { noRollbackFor: [Abort] },
+      );
+
+      await expect(outcome).rejects.toBe(veto);
+      expect(await ledger.committedLabels()).toEqual([]);
+    },
+  );
+
+  scenario(
+    'H27',
+    'a beforeCommit hook whose own inner call fails and is caught still rolls the transaction back',
+    added('§7'),
+    async () => {
+      const { events, registerAll } = createRecorder();
+
+      const outcome = runInTransaction(async () => {
+        registerAll('outer');
+        await ledger.write('outer');
+        beforeCommit(() => swallow(runInTransaction(() => ledger.failWithDatabaseError())));
+      });
+
+      await expectUnexpectedRollback(outcome);
+      await hooksDrained();
+
+      expect(events).toEqual(['outer:rollback', 'outer:complete']);
+      expect(await ledger.committedLabels()).toEqual([]);
+    },
+  );
 });
 
 describe('hooks across propagation', () => {
@@ -327,11 +396,8 @@ describe('hooks across propagation', () => {
 
   scenario(
     'H16',
-    "when a REQUIRES_NEW inner call's hooks run",
-    change(
-      '§7',
-      '0.6 runs them at the inner commit, while the outer is still open; 1.0 after the outermost call has finished (parked proposal 4 would keep 0.6 timing)',
-    ),
+    "a REQUIRES_NEW inner call's hooks run at its own commit, while the outer is still open",
+    same,
     async () => {
       const { events, registerAll } = createRecorder();
 
@@ -343,15 +409,13 @@ describe('hooks across propagation', () => {
       });
       await hooksDrained();
 
-      const innerHooks = ['inner:commit', 'inner:complete'];
-      const outerHooks = ['outer:commit', 'outer:complete'];
-      await forVersion({
-        '0.6': () => expect(events).toEqual([...innerHooks, 'outer still running', ...outerHooks]),
-        '1.0': () => {
-          expect(events[0]).toBe('outer still running');
-          expect(events.slice(1).sort()).toEqual([...innerHooks, ...outerHooks].sort());
-        },
-      });
+      expect(events).toEqual([
+        'inner:commit',
+        'inner:complete',
+        'outer still running',
+        'outer:commit',
+        'outer:complete',
+      ]);
     },
   );
 
@@ -432,6 +496,69 @@ describe('hooks across propagation', () => {
   );
 
   scenario(
+    'H25',
+    'a failed NESTED inner call skips its beforeCommit hook; the outer commits',
+    added('§7'),
+    async () => {
+      const { events, record } = createRecorder();
+
+      await runInTransaction(async () => {
+        beforeCommit(record('outer:before'));
+        await swallow(
+          runWith('nested', async () => {
+            beforeCommit(record('inner:before'));
+            await ledger.write('inner');
+            throw new Abort();
+          }),
+        );
+        await ledger.write('outer');
+      });
+
+      expect(events).toEqual(['outer:before']);
+      expect(await ledger.committedLabels()).toEqual(['outer']);
+    },
+  );
+
+  scenario(
+    'H28',
+    "a REQUIRES_NEW inner call's commit hook writes outside the outer transaction",
+    added('§7'),
+    async () => {
+      await swallow(
+        runInTransaction(async () => {
+          await runWith('requiresNew', async () => {
+            afterCommit(() => ledger.write('written by hook'));
+          });
+          throw new Abort();
+        }),
+      );
+
+      expect(await ledger.committedLabels()).toEqual(['written by hook']);
+    },
+  );
+
+  scenario(
+    'H29',
+    'a NESTED call that returns but whose savepoint cannot be released runs its rollback hooks',
+    added('§7'),
+    async () => {
+      const { events, registerAll } = createRecorder();
+
+      await swallow(
+        runInTransaction(async () => {
+          await runWith('nested', async () => {
+            registerAll('inner');
+            await swallow(ledger.failWithDatabaseError());
+          });
+        }),
+      );
+      await hooksDrained();
+
+      expect(events).toEqual(['inner:rollback', 'inner:complete']);
+    },
+  );
+
+  scenario(
     'H20',
     "a failed REQUIRED inner call's hooks when the outer catches the error",
     change(
@@ -501,7 +628,7 @@ describe('hooks across propagation', () => {
   scenario(
     'H22',
     'SUPPORTS without a transaction still runs commit hooks on success',
-    open('hooks in a scope without a transaction (parked proposal 8: any scope collects hooks)'),
+    added('§7'),
     async () => {
       const { events, registerAll } = createRecorder();
 
@@ -515,7 +642,7 @@ describe('hooks across propagation', () => {
   scenario(
     'H23',
     'NOT_SUPPORTED inside a transaction runs its own hooks when it returns, before the outer commits',
-    open('hooks in a suspended scope (parked proposal 8)'),
+    added('§7'),
     async () => {
       const { events, registerAll } = createRecorder();
 

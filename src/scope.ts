@@ -1,5 +1,6 @@
 import type { DataSource } from 'typeorm';
 
+import type { HookCollection } from './hook-collection';
 import type { RollbackUnit } from './rollback-unit';
 import type { SavepointLayer } from './savepoint-layer';
 import type { Transaction } from './transaction';
@@ -27,6 +28,7 @@ export interface NestedScope extends ScopeBase {
 
 export interface SuspendedScope extends ScopeBase {
   readonly kind: 'suspended';
+  readonly hooks: HookCollection;
 }
 
 export type Scope = TransactionScope | JoinedScope | NestedScope | SuspendedScope;
@@ -172,4 +174,10 @@ export const enclosingTransactionHolds = (
   }
 
   return false;
+};
+
+export const innermostHooks = (scope: Scope | undefined): HookCollection | undefined => {
+  if (scope?.kind === 'suspended') return scope.hooks;
+
+  return innermostUnit(scope)?.hooks;
 };

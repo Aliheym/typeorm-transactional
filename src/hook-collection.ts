@@ -1,0 +1,90 @@
+export type Completion = { status: 'committed' } | { status: 'rolledBack'; error: unknown };
+
+export type HookErrorHandler = (error: unknown) => void;
+
+export type AfterPhase = 'commit' | 'rollback' | 'completion';
+
+interface AfterHook {
+  readonly phase: AfterPhase;
+  readonly run: (completion: Completion) => unknown;
+  readonly background: boolean;
+}
+
+interface SettledHooks {
+  readonly hooks: HookCollection;
+  readonly completion: Completion;
+}
+
+const outcomePhaseOf = (completion: Completion): AfterPhase =>
+  completion.status === 'committed' ? 'commit' : 'rollback';
+
+const runInBackground = (hook: AfterHook, completion: Completion, onError: HookErrorHandler) => {
+  Promise.resolve()
+    .then(() => hook.run(completion))
+    .catch(onError);
+};
+
+const runAfterHook = async (hook: AfterHook, completion: Completion, onError: HookErrorHandler) => {
+  if (hook.background) return runInBackground(hook, completion, onError);
+
+  try {
+    await hook.run(completion);
+  } catch (error) {
+    onError(error);
+  }
+};
+
+export class HookCollection {
+  private readonly beforeCommitHooks: (() => unknown)[] = [];
+  private readonly afterHooks: AfterHook[] = [];
+  private readonly settled: SettledHooks[] = [];
+
+  addBeforeCommit(hook: () => unknown) {
+    this.beforeCommitHooks.push(hook);
+  }
+
+  addAfter(hook: AfterHook) {
+    this.afterHooks.push(hook);
+  }
+
+  get isEmpty() {
+    const hasNoHooks = this.beforeCommitHooks.length === 0 && this.afterHooks.length === 0;
+
+    return hasNoHooks && this.settled.length === 0;
+  }
+
+  adopt(child: HookCollection) {
+    if (child.isEmpty) return;
+
+    this.settled.push(...child.settled);
+    this.beforeCommitHooks.push(...child.beforeCommitHooks);
+    this.afterHooks.push(...child.afterHooks);
+  }
+
+  keepSettled(child: HookCollection, completion: Completion) {
+    if (child.isEmpty) return;
+
+    this.settled.push({ hooks: child, completion });
+  }
+
+  async runBeforeCommit() {
+    for (const hook of this.beforeCommitHooks) {
+      await hook();
+    }
+  }
+
+  async runAfter(completion: Completion, onError: HookErrorHandler) {
+    for (const { hooks, completion: settledCompletion } of this.settled) {
+      await hooks.runAfter(settledCompletion, onError);
+    }
+
+    await this.runPhase(outcomePhaseOf(completion), completion, onError);
+    await this.runPhase('completion', completion, onError);
+  }
+
+  private async runPhase(phase: AfterPhase, completion: Completion, onError: HookErrorHandler) {
+    for (const hook of this.afterHooks) {
+      if (hook.phase === phase) await runAfterHook(hook, completion, onError);
+    }
+  }
+}

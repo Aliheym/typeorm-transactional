@@ -136,6 +136,16 @@ export class TransactionRequiredError extends TransactionalError {
   }
 }
 
+export class NoScopeError extends TransactionalError {
+  readonly code = 'TRANSACTIONAL_NO_SCOPE';
+
+  constructor() {
+    super(
+      'This hook was registered outside any transactional call, so it would never run. Register it inside runInTransaction() or a @Transactional() method.',
+    );
+  }
+}
+
 export class TransactionNotAllowedError extends TransactionalError {
   readonly code = 'TRANSACTIONAL_NOT_ALLOWED';
 
@@ -203,6 +213,7 @@ export type AnyTransactionalError =
   | UnfinishedSavepointError
   | UnexpectedRollbackError
   | TransactionRequiredError
+  | NoScopeError
   | TransactionNotAllowedError
   | ParallelSavepointError
   | SingleConnectionError

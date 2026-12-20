@@ -16,6 +16,7 @@ export interface TransactionOptions {
   dataSource?: string;
   readOnly?: boolean;
   noRollbackFor?: (abstract new (...args: never[]) => Error)[] | ((error: unknown) => boolean);
+  onHookError?: (error: unknown) => void;
 }
 
 export interface SetupOptions {

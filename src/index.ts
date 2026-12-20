@@ -5,6 +5,7 @@ export {
   InvalidOptionError,
   IsolationLevelMismatchError,
   isTransactionalError,
+  NoScopeError,
   ParallelSavepointError,
   SingleConnectionError,
   TransactionAlreadyFinishedError,
@@ -20,6 +21,14 @@ export {
   UnknownDataSourceError,
   UnsupportedDataSourceError,
 } from './errors';
+export type { Completion } from './hook-collection';
+export {
+  type AfterHookOptions,
+  afterCommit,
+  afterCompletion,
+  afterRollback,
+  beforeCommit,
+} from './hooks';
 export {
   type DataSourceReference,
   type EnableTransactionalOptions,

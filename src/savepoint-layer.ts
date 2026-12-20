@@ -1,5 +1,6 @@
 import type { TransactionConnection } from './connection';
 import { TransactionAlreadyFinishedError } from './errors';
+import { HookCollection } from './hook-collection';
 import { markRollbackOnly, type RollbackOnly, type RollbackUnit } from './rollback-unit';
 import type { Savepoint } from './savepoint-stack';
 import { endEach, type Outcome, type Transaction } from './transaction';
@@ -12,6 +13,7 @@ const openedOrUndefined = (savepoint: Promise<Savepoint>) =>
 
 export class SavepointLayer implements RollbackUnit {
   private readonly savepoints = new Map<TransactionConnection, Promise<Savepoint>>();
+  readonly hooks = new HookCollection();
   rollbackOnly: RollbackOnly | undefined;
   private ended = false;
 
