@@ -328,7 +328,7 @@ const resolveOptionalDataSource = (options: TransactionOptions) => {
 };
 
 const isLive = (unit: RollbackUnit | undefined): unit is RollbackUnit =>
-  unit !== undefined && !unit.transaction.isFinished;
+  unit !== undefined && !unit.isFinished;
 
 const assertIsolationOnTheOnlyDataSource = (options: TransactionOptions, outer: RollbackUnit) => {
   const onlyDataSource = soleImplicitDataSource();

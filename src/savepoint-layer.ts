@@ -19,6 +19,10 @@ export class SavepointLayer implements RollbackUnit {
 
   constructor(readonly transaction: Transaction) {}
 
+  get isFinished() {
+    return this.ended || this.transaction.isFinished;
+  }
+
   markRollbackOnly(cause: unknown) {
     markRollbackOnly(this, cause);
   }
