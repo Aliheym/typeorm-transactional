@@ -5,11 +5,12 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { describe, expect } from 'vitest';
 
 import { added, same, scenario } from './support/intent';
+import { nextMacrotask } from './support/latch';
 import { useLedger } from './support/ledger';
 import { Abort, expectTransactionalError, swallow } from './support/outcomes';
 import { subject } from './support/subject';
 
-const { runInTransaction } = subject;
+const { runInTransaction, afterCommit, afterRollback } = subject;
 
 const ledger = useLedger();
 
@@ -162,6 +163,39 @@ describe('a stream that is still being read when the transactional call returns'
       expect(await ledger.committedLabels()).toContain('written in the transaction');
     },
   );
+
+  scenario(
+    'A48',
+    'a piped stream whose destination goes away before the end rejects instead of hanging',
+    added('§5'),
+    async () => {
+      await seedRows(500);
+      let stream: Readable | undefined;
+      const disconnectsAfterTenRows = new Writable({
+        objectMode: true,
+        highWaterMark: 1,
+        write: (_row, _encoding, done) => {
+          done();
+          if (++delivered === 10) disconnectsAfterTenRows.destroy();
+        },
+      });
+      let delivered = 0;
+
+      const outcome = runInTransaction(async () => {
+        await ledger.write('a');
+        stream = await streamLabels();
+        stream.pipe(disconnectsAfterTenRows);
+        await delay(50);
+      });
+
+      const result = await settleWithin3s(outcome);
+      stream?.destroy();
+      await swallow(outcome);
+
+      expect(result).toBe('rejected with StreamLeftOpenError');
+      expect(await ledger.committedLabels()).not.toContain('a');
+    },
+  );
 });
 
 describe('an unread stream when a nested call ends', () => {
@@ -232,6 +266,92 @@ describe('an unread stream when a nested call ends', () => {
 
       expect(await settleAndCleanUp(outcome)).toBe('rejected with StreamLeftOpenError');
       expect(await ledger.committedLabels()).toEqual([]);
+    },
+  );
+});
+
+describe('the query behind a stream fails half way (Postgres)', () => {
+  const FAILS_AT_ROW_500 = 'SELECT 1 / (500 - n) AS v FROM generate_series(1, 1000) n';
+
+  const openStreamThatFailsHalfWay = () =>
+    ledger.dataSource.createQueryRunner().stream(FAILS_AT_ROW_500);
+
+  const discard = () =>
+    new Writable({
+      objectMode: true,
+      write: (_row, _encoding, done) => {
+        done();
+      },
+    });
+
+  const logAndCarryOn = () => {};
+
+  const settled = (outcome: Promise<unknown>) =>
+    outcome.then(
+      (value) => ({ resolved: value }),
+      (error: Error) => ({ rejected: error.constructor.name }),
+    );
+
+  const recordHooks = (events: string[]) => {
+    afterCommit(() => void events.push('commit'));
+    afterRollback(() => void events.push('rollback'));
+  };
+
+  scenario(
+    'O27',
+    'a piped stream that is not awaited and fails half way never reports a commit that did not happen',
+    added('§6'),
+    async () => {
+      const events: string[] = [];
+
+      const outcome = await settled(
+        runInTransaction(async () => {
+          recordHooks(events);
+          await ledger.write('order');
+          const stream = await openStreamThatFailsHalfWay();
+          stream.on('error', logAndCarryOn);
+          stream.pipe(discard());
+
+          return 'done';
+        }),
+      );
+      await nextMacrotask();
+
+      expect({ outcome, events, committed: await ledger.committedLabels() }).toEqual({
+        outcome: { rejected: 'UnexpectedRollbackError' },
+        events: ['rollback'],
+        committed: [],
+      });
+    },
+  );
+
+  scenario(
+    'O28',
+    'a stream read with for await whose failure the call catches never reports a commit that did not happen',
+    added('§6'),
+    async () => {
+      const events: string[] = [];
+
+      const outcome = await settled(
+        runInTransaction(async () => {
+          recordHooks(events);
+          await ledger.write('order');
+          try {
+            for await (const _row of await openStreamThatFailsHalfWay());
+          } catch {
+            return 'export failed, handled';
+          }
+
+          return 'done';
+        }),
+      );
+      await nextMacrotask();
+
+      expect({ outcome, events, committed: await ledger.committedLabels() }).toEqual({
+        outcome: { rejected: 'UnexpectedRollbackError' },
+        events: ['rollback'],
+        committed: [],
+      });
     },
   );
 });

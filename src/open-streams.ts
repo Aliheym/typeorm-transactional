@@ -7,7 +7,7 @@ interface WatchedStream {
   readonly closed: Promise<void>;
 }
 
-const isReadable = (value: unknown): value is Readable => {
+export const isReadable = (value: unknown): value is Readable => {
   const candidate = value as Partial<Readable> | undefined;
 
   return typeof candidate?.destroy === 'function' && typeof candidate.once === 'function';
@@ -15,21 +15,22 @@ const isReadable = (value: unknown): value is Readable => {
 
 const isOpen = (stream: Readable) => !stream.readableEnded && !stream.destroyed;
 
-const isUnread = (stream: Readable) => isOpen(stream) && stream.readableFlowing === null;
+const hasReader = (stream: Readable) =>
+  stream.listenerCount('data') > 0 || stream.listenerCount('readable') > 0;
+
+const isUnread = (stream: Readable) => isOpen(stream) && !hasReader(stream);
 
 export class OpenStreams {
   private readonly streams = new Map<Readable, WatchedStream>();
 
-  watch(value: unknown, openedAtLevel: number) {
-    if (!isReadable(value)) return;
-
+  watch(stream: Readable, openedAtLevel: number) {
     const closed = new Promise<void>((resolve) => {
-      value.once('close', () => {
-        this.streams.delete(value);
+      stream.once('close', () => {
+        this.streams.delete(stream);
         resolve();
       });
     });
-    this.streams.set(value, { openedAtLevel, closed });
+    this.streams.set(stream, { openedAtLevel, closed });
   }
 
   async closeOpenedFrom(level: number, outcome: Outcome) {

@@ -18,7 +18,7 @@ import {
   UnfinishedSavepointError,
 } from './errors';
 import { assertJoinableIsolation } from './isolation';
-import { OpenStreams } from './open-streams';
+import { isReadable, OpenStreams } from './open-streams';
 import type { TransactionDefaults } from './options';
 import { QueryRunnerView } from './query-runner-view';
 import { describeDataSource } from './registry';
@@ -107,9 +107,20 @@ export class TransactionConnection {
       this.savepoints.assertCallerIsInsideOpenSavepoints();
 
       const result = await this.runOnRunner(method, args);
-      if (method === 'stream') this.openStreams.watch(result, transactionDepthOf(this.runner));
+      if (method === 'stream') this.watchStream(result);
 
       return result;
+    });
+  }
+
+  private watchStream(stream: unknown) {
+    if (!isReadable(stream)) return;
+
+    this.openStreams.watch(stream, transactionDepthOf(this.runner));
+    if (!this.dialect.abortsOnFailedStatement) return;
+
+    stream.once('error', (error: unknown) => {
+      this.firstFailedStatement ??= { error };
     });
   }
 
