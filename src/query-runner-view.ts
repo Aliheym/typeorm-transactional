@@ -10,6 +10,7 @@ export class QueryRunnerView {
   private readonly openedSavepoints: Savepoint[] = [];
   private lastOpenFailed = false;
   private manager: EntityManager | undefined;
+  private broadcaster: QueryRunner['broadcaster'] | undefined;
 
   constructor(
     private readonly connection: TransactionConnection,
@@ -34,6 +35,8 @@ export class QueryRunnerView {
         switch (property) {
           case 'manager':
             return this.managerForCaller();
+          case 'broadcaster':
+            return this.broadcasterForCaller(target);
           case 'isTransactionActive':
             return true;
           case 'isReleased':
@@ -49,6 +52,18 @@ export class QueryRunnerView {
     this.manager ??= this.connection.createEntityManager(this.proxy);
 
     return this.manager;
+  }
+
+  private broadcasterForCaller(runner: QueryRunner) {
+    this.broadcaster ??= new Proxy(runner.broadcaster, {
+      get: (target, property, receiver) => {
+        if (property === 'queryRunner') return this.proxy;
+
+        return Reflect.get(target, property, receiver);
+      },
+    });
+
+    return this.broadcaster;
   }
 
   private consumeOpenFailure() {
