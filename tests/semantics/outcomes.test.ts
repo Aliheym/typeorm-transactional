@@ -400,4 +400,19 @@ describe('rollback-only exemptions and scopes', () => {
       expect(await ledger.committedLabels()).toEqual(['after']);
     },
   );
+
+  scenario(
+    'O21',
+    'a noRollbackFor list with an undefined entry rolls back and rejects with the original error',
+    added('§9'),
+    async () => {
+      const brokenList = [undefined as unknown as typeof PaymentDeclined, PaymentDeclined];
+
+      await expectToAbort(() => ledger.write('a'), { noRollbackFor: brokenList });
+
+      expect(await ledger.committedLabels()).toEqual([]);
+      await runInTransaction(() => ledger.write('next'));
+      expect(await ledger.committedLabels()).toEqual(['next']);
+    },
+  );
 });

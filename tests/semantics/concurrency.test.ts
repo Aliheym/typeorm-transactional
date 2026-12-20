@@ -401,4 +401,26 @@ describe('concurrent transactions', () => {
       expect(await ledger.isCommitted('failed')).toBe(false);
     },
   );
+
+  scenario(
+    'C17',
+    'a plain call started by work that outlived its transaction runs its own transaction',
+    added('§6'),
+    async () => {
+      let background: Promise<unknown> | undefined;
+
+      await runInTransaction(async () => {
+        await ledger.write('outer');
+        background = (async () => {
+          await nextMacrotask();
+          await runInTransaction(() => ledger.write('background'), {
+            isolationLevel: 'serializable',
+          });
+        })();
+      });
+      await background;
+
+      expect((await ledger.committedLabels()).sort()).toEqual(['background', 'outer']);
+    },
+  );
 });

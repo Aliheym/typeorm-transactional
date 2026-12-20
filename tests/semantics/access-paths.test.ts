@@ -363,4 +363,83 @@ describe('ways of reaching the database inside a transaction', () => {
       expect(await ledger.committedLabels()).toEqual(['a', 'b']);
     },
   );
+
+  scenario(
+    'A25',
+    'a plain call with a stricter isolation level that only touches another DataSource runs its own transaction',
+    added('§6'),
+    async () => {
+      await runInTransaction(
+        async () => {
+          await ledger.write('outer');
+          await runInTransaction(() => second.write('a'), { isolationLevel: 'serializable' });
+        },
+        { dataSource: 'default' },
+      );
+
+      expect(await ledger.committedLabels()).toEqual(['outer']);
+      expect(await second.committedLabels()).toEqual(['a']);
+    },
+  );
+
+  scenario(
+    'A26',
+    'a failed NESTED call that left a QueryRunner savepoint open rolls back and the outer still commits',
+    added('§6'),
+    async () => {
+      await runInTransaction(async () => {
+        await ledger.write('outer');
+        await swallow(
+          runInTransaction(
+            async () => {
+              const queryRunner = ledger.dataSource.createQueryRunner();
+              await queryRunner.startTransaction();
+              await queryRunner.manager.insert('Entry', { label: 'inner' });
+              throw new Abort();
+            },
+            { propagation: 'nested' },
+          ),
+        );
+      });
+
+      expect(await ledger.committedLabels()).toEqual(['outer']);
+    },
+  );
+
+  scenario(
+    'A27',
+    "a QueryRunner's rollback after an earlier failed startTransaction() still rolls back",
+    added('§5'),
+    async () => {
+      await runInTransaction(async () => {
+        await ledger.write('outer');
+        const queryRunner = ledger.dataSource.createQueryRunner();
+        await swallow(queryRunner.startTransaction('SERIALIZABLE'));
+
+        await queryRunner.startTransaction();
+        await queryRunner.manager.insert('Entry', { label: 'undone' });
+        await queryRunner.rollbackTransaction();
+      });
+
+      expect(await ledger.committedLabels()).toEqual(['outer']);
+    },
+  );
+
+  scenario(
+    'A28',
+    "a QueryRunner's commit after a failed inner startTransaction() commits its open savepoint",
+    added('§5'),
+    async () => {
+      await runInTransaction(async () => {
+        const queryRunner = ledger.dataSource.createQueryRunner();
+        await queryRunner.startTransaction();
+        await queryRunner.manager.insert('Entry', { label: 'kept' });
+        await swallow(queryRunner.startTransaction('SERIALIZABLE'));
+
+        await queryRunner.commitTransaction();
+      });
+
+      expect(await ledger.committedLabels()).toEqual(['kept']);
+    },
+  );
 });

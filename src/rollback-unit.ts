@@ -18,19 +18,18 @@ export const markRollbackOnly = (
   unit.rollbackOnly ??= { cause };
 };
 
-const isExemptByPredicate = (predicate: (error: unknown) => boolean, error: unknown) => {
-  try {
-    return predicate(error);
-  } catch {
-    return false;
-  }
+const isExemptBy = (noRollbackFor: NoRollbackFor, error: unknown) => {
+  if (typeof noRollbackFor === 'function') return noRollbackFor(error);
+
+  return noRollbackFor.some((errorClass) => error instanceof errorClass);
 };
 
 export const rollsBackOn = (error: unknown, noRollbackFor: NoRollbackFor | undefined) => {
   if (!noRollbackFor) return true;
 
-  if (typeof noRollbackFor === 'function') return !isExemptByPredicate(noRollbackFor, error);
-
-  const isExempt = noRollbackFor.some((errorClass) => error instanceof errorClass);
-  return !isExempt;
+  try {
+    return !isExemptBy(noRollbackFor, error);
+  } catch {
+    return true;
+  }
 };

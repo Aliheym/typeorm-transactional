@@ -8,7 +8,7 @@ import type { Savepoint } from './savepoint-stack';
 export class QueryRunnerView {
   readonly proxy: QueryRunner;
   private readonly openedSavepoints: Savepoint[] = [];
-  private failedOpens = 0;
+  private lastOpenFailed = false;
   private manager: EntityManager | undefined;
 
   constructor(
@@ -16,8 +16,8 @@ export class QueryRunnerView {
     runner: QueryRunner,
   ) {
     const overrides: Record<PropertyKey, unknown> = {
-      query: (...args: unknown[]) => connection.run('query', args),
-      stream: (...args: unknown[]) => connection.run('stream', args),
+      query: (...args: unknown[]) => this.run('query', args),
+      stream: (...args: unknown[]) => this.run('stream', args),
       startTransaction: (isolationLevel?: TypeormIsolationLevel) =>
         this.openSavepoint(isolationLevel),
       commitTransaction: () => this.commitSavepoint(),
@@ -51,12 +51,27 @@ export class QueryRunnerView {
     return this.manager;
   }
 
+  private consumeOpenFailure() {
+    const failed = this.lastOpenFailed;
+    this.lastOpenFailed = false;
+
+    return failed;
+  }
+
+  private run(method: 'query' | 'stream', args: unknown[]) {
+    this.consumeOpenFailure();
+
+    return this.connection.run(method, args);
+  }
+
   private async openSavepoint(isolationLevel: TypeormIsolationLevel) {
+    this.consumeOpenFailure();
+
     try {
       const savepoint = await this.connection.openSavepoint(this, isolationLevel);
       this.openedSavepoints.push(savepoint);
     } catch (error) {
-      this.failedOpens += 1;
+      this.lastOpenFailed = true;
       throw error;
     }
   }
@@ -69,6 +84,8 @@ export class QueryRunnerView {
   }
 
   private async commitSavepoint() {
+    this.consumeOpenFailure();
+
     const savepoint = this.ownSavepoint('commitTransaction');
 
     await this.connection.endSavepoint(savepoint, 'commit');
@@ -76,10 +93,7 @@ export class QueryRunnerView {
   }
 
   private async rollbackSavepoint() {
-    if (this.failedOpens > 0) {
-      this.failedOpens -= 1;
-      return;
-    }
+    if (this.consumeOpenFailure()) return;
 
     const savepoint = this.ownSavepoint('rollbackTransaction');
 

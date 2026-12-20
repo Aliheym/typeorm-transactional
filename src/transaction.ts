@@ -80,7 +80,9 @@ export class Transaction implements RollbackUnit {
     return false;
   }
 
-  hasBegunOn(dataSource: DataSource) {
+  holdsConnectionOn(dataSource: DataSource) {
+    if (this.finished) return false;
+
     return this.connections.get(dataSource)?.hasBegun ?? false;
   }
 

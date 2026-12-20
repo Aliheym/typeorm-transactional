@@ -1,7 +1,7 @@
 import type { QueryRunner } from 'typeorm';
 
 import type { TypeormIsolationLevel } from './dialect';
-import { ParallelSavepointError } from './errors';
+import { ParallelSavepointError, TransactionAlreadyFinishedError } from './errors';
 import type { SavepointLayer } from './savepoint-layer';
 import type { Outcome } from './transaction';
 
@@ -80,7 +80,7 @@ export class SavepointStack {
   }
 
   async end(savepoint: Savepoint, outcome: Outcome) {
-    if (this.innermost !== savepoint) return this.endOutOfOrder(savepoint, outcome);
+    if (this.innermost !== savepoint) return this.endNotInnermost(savepoint, outcome);
 
     try {
       await this.endInnermost(outcome);
@@ -112,8 +112,20 @@ export class SavepointStack {
     return this.runner.rollbackTransaction();
   }
 
+  private endNotInnermost(savepoint: Savepoint, outcome: Outcome) {
+    const wasUnwound = !this.savepoints.includes(savepoint);
+    if (wasUnwound) return this.endUnwound(outcome);
+
+    return this.endOutOfOrder(savepoint, outcome);
+  }
+
+  private endUnwound(outcome: Outcome) {
+    if (outcome === 'commit') throw new TransactionAlreadyFinishedError();
+  }
+
   private async endOutOfOrder(savepoint: Savepoint, outcome: Outcome) {
-    this.usedInParallel = true;
+    const unwindsItsLayer = outcome === 'rollback' && savepoint.layer !== undefined;
+    if (!unwindsItsLayer) this.usedInParallel = true;
 
     if (outcome === 'commit') throw new ParallelSavepointError();
 

@@ -21,7 +21,7 @@ import { QueryRunnerView } from './query-runner-view';
 import { describeDataSource } from './registry';
 import type { SavepointLayer } from './savepoint-layer';
 import { type Savepoint, SavepointStack, transactionDepthOf } from './savepoint-stack';
-import { enclosingTransactionHas, isInsideLayer, savepointLayersFor } from './scope';
+import { enclosingTransactionHolds, isInsideLayer, savepointLayersFor } from './scope';
 import type { Outcome, Transaction } from './transaction';
 
 type AnyMethod = (...args: unknown[]) => unknown;
@@ -153,7 +153,7 @@ export class TransactionConnection {
     if (!this.dialect.sharesOneQueryRunner) return;
 
     const scope = currentScope();
-    const enclosingHoldsIt = enclosingTransactionHas(scope, this.transaction, this.dataSource);
+    const enclosingHoldsIt = enclosingTransactionHolds(scope, this.transaction, this.dataSource);
     if (enclosingHoldsIt) throw new SingleConnectionError(this.dialect.type);
   }
 

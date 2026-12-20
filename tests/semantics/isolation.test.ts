@@ -129,4 +129,21 @@ describe('isolation levels', () => {
       await expect(outcome).resolves.toBe('serializable');
     },
   );
+
+  scenario(
+    'I09',
+    'a caught isolation mismatch leaves the outer transaction able to commit',
+    added('§6'),
+    async () => {
+      await runInTransaction(async () => {
+        await ledger.write('outer');
+        const inner = runInTransaction(() => ledger.write('inner'), {
+          isolationLevel: 'serializable',
+        });
+        await expectTransactionalError(inner, 'IsolationLevelMismatchError');
+      });
+
+      expect(await ledger.committedLabels()).toEqual(['outer']);
+    },
+  );
 });

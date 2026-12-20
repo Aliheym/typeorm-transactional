@@ -8,7 +8,12 @@ import {
 } from './errors';
 import { assertJoinableIsolation } from './isolation';
 import type { Propagation, TransactionOptions } from './options';
-import { assertAnyDataSourceEnabled, enlistsImplicitly, resolveDataSource } from './registry';
+import {
+  assertAnyDataSourceEnabled,
+  enlistsImplicitly,
+  resolveDataSource,
+  soleImplicitDataSource,
+} from './registry';
 import { type RollbackUnit, rollsBackOn } from './rollback-unit';
 import { SavepointLayer } from './savepoint-layer';
 import { innermostUnit, innermostUnitOn, type Scope } from './scope';
@@ -219,13 +224,28 @@ const resolveOptionalDataSource = (options: TransactionOptions) => {
   return resolveDataSource(options.dataSource);
 };
 
+const isLive = (unit: RollbackUnit | undefined): unit is RollbackUnit =>
+  unit !== undefined && !unit.transaction.isFinished;
+
+const assertIsolationOnTheOnlyDataSource = (options: TransactionOptions, outer: RollbackUnit) => {
+  const onlyDataSource = soleImplicitDataSource();
+  if (!onlyDataSource) return;
+
+  const { transaction } = outer;
+  if (transaction.dataSource === onlyDataSource) {
+    assertJoinableIsolation(options.isolationLevel, transaction);
+  }
+};
+
 const runRequired = <T>(call: Call<T>, active: RollbackUnit | undefined) => {
   const isPlain = call.dataSource === undefined;
   if (active && !isPlain) return runJoined(call, active);
 
-  if (active) assertCanJoin(call.options, active);
+  if (isLive(active)) assertIsolationOnTheOnlyDataSource(call.options, active);
 
-  return runInOwnTransaction(call, isPlain);
+  const outerFinished = active !== undefined && !isLive(active);
+
+  return runInOwnTransaction(call, isPlain && !outerFinished);
 };
 
 const runSupports = <T>(call: Call<T>, active: RollbackUnit | undefined) => {
@@ -241,8 +261,7 @@ const runMandatory = <T>(call: Call<T>, active: RollbackUnit | undefined) => {
 };
 
 const runNever = <T>(call: Call<T>, active: RollbackUnit | undefined) => {
-  const runsInsideTransaction = active !== undefined && !active.transaction.isFinished;
-  if (runsInsideTransaction) throw new TransactionNotAllowedError();
+  if (isLive(active)) throw new TransactionNotAllowedError();
 
   return runSuspended(call);
 };
