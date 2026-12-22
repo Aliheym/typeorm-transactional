@@ -105,6 +105,12 @@ export class Transaction implements RollbackUnit {
     return [...this.connections.values()].some((connection) => connection.mayHaveCommitted);
   }
 
+  get details() {
+    const [connection] = this.connections.values();
+
+    return connection?.details;
+  }
+
   holdsConnectionOn(dataSource: DataSource) {
     return this.connections.get(dataSource)?.holdsConnection ?? false;
   }

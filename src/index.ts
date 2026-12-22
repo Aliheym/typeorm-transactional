@@ -1,5 +1,14 @@
 export { type CurrentTransaction, currentTransaction } from './current-transaction';
 export {
+  diagnosticsChannels,
+  type HookErrorEvent,
+  type RetryEvent,
+  type SavepointAction,
+  type SavepointEvent,
+  type TransactionDetails,
+  type TransactionEvent,
+} from './diagnostics';
+export {
   AmbiguousDataSourceError,
   type AnyTransactionalError,
   CrossDatabaseError,

@@ -1,6 +1,7 @@
 import type { DataSource, QueryRunner } from 'typeorm';
 
 import { currentScope } from './context';
+import { type TransactionDetails, traceSavepoint, traceTransaction } from './diagnostics';
 import {
   type Dialect,
   dialectOf,
@@ -21,7 +22,7 @@ import { assertJoinableIsolation } from './isolation';
 import { isReadable, OpenStreams } from './open-streams';
 import type { TransactionDefaults } from './options';
 import { QueryRunnerView } from './query-runner-view';
-import { describeDataSource } from './registry';
+import { describeDataSource, nameOf } from './registry';
 import type { SavepointLayer } from './savepoint-layer';
 import {
   rollbackDownTo,
@@ -94,7 +95,10 @@ const watchConnectionLoss = (runner: QueryRunner) => {
 
 type ConnectionLoss = ReturnType<typeof watchConnectionLoss>;
 
+const savepointEndings = { commit: 'release', rollback: 'rollback' } as const;
+
 export class TransactionConnection {
+  readonly details: TransactionDetails;
   private readonly dialect: Dialect;
   private readonly savepoints: SavepointStack;
   private readonly inFlight = new Set<Promise<unknown>>();
@@ -116,6 +120,12 @@ export class TransactionConnection {
     private readonly settings: TransactionDefaults,
   ) {
     this.dialect = dialectOf(dataSource);
+    this.details = {
+      dataSource: nameOf(dataSource) ?? 'unregistered',
+      database: this.dialect.type,
+      isolationLevel: settings.isolationLevel,
+      readOnly: settings.readOnly ?? false,
+    };
     this.savepoints = new SavepointStack(runner, callerIsInside);
   }
 
@@ -201,7 +211,9 @@ export class TransactionConnection {
       const requestedLevel = fromTypeormIsolationLevel(isolationLevel);
       assertJoinableIsolation(requestedLevel, this.transaction);
 
-      return this.savepoints.openForView(view, isolationLevel);
+      return traceSavepoint('create', this.details, () =>
+        this.savepoints.openForView(view, isolationLevel),
+      );
     });
   }
 
@@ -209,13 +221,15 @@ export class TransactionConnection {
     return this.track(async () => {
       await this.ensureBegun();
 
-      return this.savepoints.openForLayer(layer);
+      return traceSavepoint('create', this.details, () => this.savepoints.openForLayer(layer));
     });
   }
 
   endSavepoint(savepoint: Savepoint, outcome: Outcome) {
     return this.track(async () => {
-      await this.savepoints.end(savepoint, outcome);
+      await traceSavepoint(savepointEndings[outcome], this.details, () =>
+        this.savepoints.end(savepoint, outcome),
+      );
 
       if (outcome === 'rollback') this.forgetFailuresFrom(savepoint.level);
     });
@@ -287,7 +301,7 @@ export class TransactionConnection {
 
   private async begin() {
     try {
-      await this.startTransaction();
+      await traceTransaction('begin', this.details, () => this.startTransaction());
     } catch (cause) {
       await this.abandon();
       throw new TransactionBeginError(describeDataSource(this.dataSource), cause);
@@ -350,7 +364,7 @@ export class TransactionConnection {
       this.assertNotEndedByDatabase();
       this.assertSavepointsUsedInOrder();
       await this.assertNotAbortedByFailedStatement();
-      await this.commit();
+      await traceTransaction('commit', this.details, () => this.commit());
     } catch (error) {
       await this.rollbackEverything().catch(ignore);
       throw error;
@@ -391,8 +405,13 @@ export class TransactionConnection {
     }
   }
 
-  private rollbackEverything() {
-    return rollbackDownTo(this.runner, this.ownLevel);
+  private async rollbackEverything() {
+    const hasNothingToRollBack = transactionDepthOf(this.runner) < this.ownLevel;
+    if (hasNothingToRollBack) return;
+
+    await traceTransaction('rollback', this.details, () =>
+      rollbackDownTo(this.runner, this.ownLevel),
+    );
   }
 
   private async release() {

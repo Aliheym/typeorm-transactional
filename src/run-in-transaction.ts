@@ -3,6 +3,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import type { DataSource } from 'typeorm';
 
 import { currentScope, runInScope } from './context';
+import { publishHookError, publishRetry } from './diagnostics';
 import {
   TransactionNotAllowedError,
   TransactionRequiredError,
@@ -122,6 +123,8 @@ const hookErrorHandlerOf = (settings: TransactionDefaults): HookErrorHandler => 
   const handle = settings.onHookError ?? reportHookError;
 
   return (error) => {
+    publishHookError({ error });
+
     try {
       handle(error);
     } catch (handlerError) {
@@ -362,6 +365,12 @@ const runInOwnTransaction = async <T>(call: Call<T>): Promise<T> => {
     const delay = delayBeforeNextAttempt(attempt, transaction, ended);
     if (delay === undefined) return runAfterHooksOf(transaction, ended);
 
+    publishRetry({
+      transaction: transaction.details,
+      failedAttempt: attempt,
+      delay,
+      error: errorOf(ended.ending),
+    });
     await sleep(delay);
   }
 };
