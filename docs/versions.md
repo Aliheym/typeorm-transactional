@@ -1,3 +1,7 @@
+---
+description: The Node.js, TypeORM and TypeScript versions typeorm-transactional needs, and how long each release gets fixes.
+---
+
 # Versions and support
 
 ## What you need

@@ -1,3 +1,7 @@
+---
+description: Use transactions with two or more TypeORM DataSources, and see what a rollback covers.
+---
+
 # Multiple databases
 
 A transaction lives in one database. In this chapter we'll see what that means for an app that has two.

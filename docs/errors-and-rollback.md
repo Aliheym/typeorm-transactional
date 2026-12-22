@@ -1,3 +1,7 @@
+---
+description: When a TypeORM transaction rolls back, what happens when you catch an error, and how to keep the changes anyway.
+---
+
 # Errors and rollback
 
 The basic rule is short: if your function throws, the transaction rolls back, and you get the same error. In this chapter we'll look at what happens when you catch an error, and how to change the rule when it doesn't fit.

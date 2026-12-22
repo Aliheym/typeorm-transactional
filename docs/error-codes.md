@@ -1,3 +1,7 @@
+---
+description: What each typeorm-transactional error code means, and what to do about it.
+---
+
 # Error codes
 
 Every error from this library has a `code`. If you got one, look it up here to see what happened and what to do.

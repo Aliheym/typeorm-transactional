@@ -1,3 +1,7 @@
+---
+description: Run a TypeORM transaction again after a deadlock or a serialization failure.
+---
+
 # Retry
 
 Sometimes a transaction fails although nothing is wrong with your code or your data. It just ran at a bad moment. In that case, the best thing to do is run it again.

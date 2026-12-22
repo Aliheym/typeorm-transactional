@@ -1,3 +1,7 @@
+---
+description: Test transactional TypeORM code without a database, or with a real one to see the rollback work.
+---
+
 # Testing
 
 There are two ways to test transactional code: without a database, which is fast, and with a real one, which also shows that the rollback works. In this chapter we'll do both.

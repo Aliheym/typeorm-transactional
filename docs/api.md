@@ -1,3 +1,7 @@
+---
+description: Every function, decorator, option and type that typeorm-transactional exports.
+---
+
 # API
 
 Everything the library exports, in one place. Each entry links to the chapter that explains it with examples.

@@ -1,3 +1,7 @@
+---
+description: Log slow transactions and count retries with the diagnostics channels of Node.js.
+---
+
 # Monitoring
 
 The library can tell you when a transaction starts, commits, rolls back or runs again. You can use that to log slow transactions, or to count retries.

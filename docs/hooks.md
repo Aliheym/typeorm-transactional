@@ -1,3 +1,7 @@
+---
+description: Run code after a TypeORM transaction commits or rolls back, for example to send an email only when the order is saved.
+---
+
 # Hooks
 
 A *hook* is a function that runs when a transaction ends. It's the right place for things a rollback can't undo, such as sending an email.
