@@ -40,6 +40,15 @@ jobs:
       - name: Build
         run: pnpm build
 
+      - name: Check that public API changes are committed to api/
+        run: |
+          node scripts/api-report.mjs
+          git add --intent-to-add api
+          git diff --exit-code HEAD -- api || {
+            echo "::error::The public API changed. If you meant it, run 'pnpm api:report' and commit api/."
+            exit 1
+          }
+
       - name: Pack
         run: pnpm pack --pack-destination "$RUNNER_TEMP"
 
