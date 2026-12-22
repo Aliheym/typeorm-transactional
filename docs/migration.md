@@ -1,3 +1,7 @@
+---
+description: Move an app from typeorm-transactional 0.x to 1.0 in three steps, and keep it working after each one.
+---
+
 # Moving from 0.x to 1.0
 
 1.0 has a new API, and a few things behave differently. You don't have to change everything at once, though. In this chapter we'll move an app over in three small steps, and it keeps working after each of them.

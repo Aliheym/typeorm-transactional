@@ -1,3 +1,7 @@
+---
+description: 'What happens when one transactional function calls another: share the transaction, start a new one, or use a savepoint.'
+---
+
 # Propagation
 
 *Propagation* decides what happens when one transactional function calls another. Do they share a transaction, or does each get its own?

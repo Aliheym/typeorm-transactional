@@ -1,3 +1,7 @@
+---
+description: Stream the rows of a TypeORM query inside a transaction, and read them before it ends.
+---
+
 # Streaming
 
 A *stream* gives you the rows of a query one by one, so you don't need to hold them all in memory. It works in a transaction too, with one rule: read the stream before the transaction ends.

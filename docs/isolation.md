@@ -1,3 +1,7 @@
+---
+description: Choose an isolation level for a TypeORM transaction, or make it read-only, with an example of selling the same piano twice.
+---
+
 # Isolation and read-only
 
 *Isolation* decides how much a transaction notices of other transactions running at the same time.

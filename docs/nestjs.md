@@ -1,3 +1,7 @@
+---
+description: Use @Transactional() in a NestJS app, so the queries of several services succeed or fail together.
+---
+
 # NestJS
 
 In a NestJS app, one request often passes through several services. `@Transactional()` puts all their queries into one transaction, so they succeed or fail together. In this chapter we'll do that with two services: one saves an order, the other charges the card.

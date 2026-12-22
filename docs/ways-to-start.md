@@ -1,3 +1,7 @@
+---
+description: Run a function in a TypeORM transaction, wrap it so it always gets one, or decorate a method.
+---
+
 # Ways to start a transaction
 
 There are three ways to start a transaction: run a function in one, wrap a function so it always gets one, or decorate a method. They all do the same job, so pick the one that fits the code in front of you.

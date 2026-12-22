@@ -1,3 +1,7 @@
+---
+description: Use TypeORM transactions in Express, Fastify and Hono, on Node.js or Bun.
+---
+
 # Other frameworks
 
 The library doesn't need to know which framework you use. You enable transactions once, as in [Getting started](./getting-started.md), and then call your functions from any route.

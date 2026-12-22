@@ -1,18 +1,23 @@
 import { defineConfig } from 'vitepress';
 import llmstxt from 'vitepress-plugin-llms';
 
+import { linkPreviewTags, siteUrl } from './link-preview';
+
 const repository = 'https://github.com/Aliheym/typeorm-transactional';
 
 export default defineConfig({
   title: 'typeorm-transactional',
   description:
     'Transactions for your existing TypeORM code, with no transaction object to pass around',
-  base: '/typeorm-transactional/',
+  base: new URL(siteUrl).pathname,
   cleanUrls: true,
+  head: [['link', { rel: 'icon', type: 'image/svg+xml', href: `${siteUrl}favicon.svg` }]],
+  sitemap: { hostname: siteUrl },
+  transformHead: linkPreviewTags,
   vite: {
     plugins: [
       llmstxt({
-        domain: 'https://aliheym.github.io',
+        domain: new URL(siteUrl).origin,
         excludeIndexPage: false,
         injectLLMHint: false,
       }),

@@ -1,3 +1,7 @@
+---
+description: Install typeorm-transactional, enable it for a DataSource, and watch your first TypeORM transaction roll back.
+---
+
 # Getting started
 
 In this chapter we'll set up the shop from the [Introduction](./index.md) and watch a transaction roll back with our own eyes.
