@@ -92,8 +92,8 @@
     "setup-test-db": "pnpm teardown-test-db; docker compose -f tests/docker-compose.yaml up -d --wait",
     "teardown-test-db": "docker compose -f tests/docker-compose.yaml down --remove-orphans -v",
     "test:semantics": "pnpm setup-test-db && vitest run --project semantics",
-    "pack:nest-app": "pnpm build && scripts/unpack-library-into.sh integration/nest",
-    "test:nest": "pnpm pack:nest-app && tsc -p integration/nest/tsconfig.json && pnpm setup-test-db && vitest run --project nest"
+    "pack:app": "pnpm build && scripts/unpack-library-into.sh",
+    "test:app": "pnpm setup-test-db && scripts/test-app.sh"
   },
   "peerDependencies": {
     "@nestjs/common": "^9 || ^10 || ^11 || ^12",

@@ -61,14 +61,14 @@ describe('TransactionalModule.forRoot()', () => {
 
   afterEach(async () => {
     await closeApp();
-    await databases.clear();
+    await databases.main.clear();
   });
 
   it('enables transactions before onModuleInit runs in any module', async () => {
     const started = await startApp();
 
     expect(started.get(HookLog).entries).toEqual(['rolled back module init']);
-    expect(await databases.savedPages()).toEqual([]);
+    expect(await databases.main.savedPages()).toEqual([]);
   });
 
   it('keeps transactions enabled for the shutdown hooks of other modules', async () => {
@@ -79,7 +79,7 @@ describe('TransactionalModule.forRoot()', () => {
 
     await closeApp();
 
-    expect(await databases.savedPages()).toEqual(['shutdown']);
+    expect(await databases.main.savedPages()).toEqual(['shutdown']);
   });
 
   it('keeps a transaction that is still running at shutdown in one piece', async () => {
@@ -114,7 +114,7 @@ describe('TransactionalModule.forRoot()', () => {
     await firstWriteDone;
     await closeApp();
 
-    expect(await databases.savedPages()).toEqual([]);
+    expect(await databases.main.savedPages()).toEqual([]);
   });
 
   it('disables transactions once the app is closed', async () => {
@@ -168,7 +168,7 @@ describe('TransactionalModule.forRoot()', () => {
     const visits = started.get(VisitsService);
 
     await expect(visits.recordThenFail('home')).rejects.toThrow('failed after recording home');
-    expect(await databases.savedPages()).toEqual([]);
+    expect(await databases.main.savedPages()).toEqual([]);
   });
 
   it('starts without a default DataSource when others are listed', async () => {

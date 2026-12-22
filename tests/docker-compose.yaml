@@ -26,3 +26,13 @@ services:
       timeout: 5s
       retries: 60
       start_period: 5s
+
+  redis:
+    image: redis:alpine
+    ports:
+      - '6380:6379'
+    healthcheck:
+      test: redis-cli ping
+      interval: 1s
+      timeout: 5s
+      retries: 10

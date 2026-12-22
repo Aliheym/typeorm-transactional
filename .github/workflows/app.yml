@@ -1,0 +1,94 @@
+name: app
+
+on:
+  workflow_call:
+    inputs:
+      app:
+        description: Folder under integration/
+        type: string
+        required: true
+      runtime:
+        description: node or bun
+        type: string
+        default: node
+      packages:
+        description: Package versions to install instead of the locked ones
+        type: string
+        default: ''
+      newest:
+        description: Update every dependency of the app within its range
+        type: boolean
+        default: false
+      ref:
+        description: Branch or commit to test, by default the one that started the workflow
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+    # An empty image skips the service.
+    services:
+      postgres:
+        image: postgres:alpine
+        ports:
+          - 5435:5432
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 15
+      redis:
+        image: ${{ inputs.app == 'bullmq' && 'redis:alpine' || '' }}
+        ports:
+          - 6380:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 15
+    env:
+      APP: ${{ inputs.app }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.x'
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Install ${{ inputs.packages }}
+        if: inputs.packages != ''
+        run: xargs pnpm --dir "integration/$APP" add <<<"$PACKAGES"
+        env:
+          PACKAGES: ${{ inputs.packages }}
+
+      - name: Update to the newest versions
+        if: inputs.newest
+        run: pnpm --dir "integration/$APP" update
+
+      - name: Install Bun
+        if: inputs.runtime == 'bun'
+        run: npm install --global bun && bun --version
+
+      - name: Show versions
+        run: node --version && pnpm --dir "integration/$APP" list
+
+      - name: Type-check and test with the packed library
+        run: scripts/test-app.sh "$APP"
+        env:
+          VITEST: ${{ inputs.runtime == 'bun' && 'bun --bun vitest' || 'pnpm vitest' }}

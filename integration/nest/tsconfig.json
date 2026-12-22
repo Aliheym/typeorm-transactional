@@ -1,9 +1,4 @@
 {
-  "extends": "../../tsconfig.json",
-  "compilerOptions": {
-    "lib": ["ES2024"],
-    "experimentalDecorators": true,
-    "emitDecoratorMetadata": true
-  },
+  "extends": "../tsconfig.json",
   "include": ["**/*.ts", "**/*.mts"]
 }

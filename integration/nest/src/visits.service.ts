@@ -1,10 +1,24 @@
+import { Transform, type Writable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { Inject, Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import type { Repository } from 'typeorm';
-import { afterCommit, afterRollback, runInTransaction, Transactional } from 'typeorm-transactional';
+import {
+  afterCommit,
+  afterCompletion,
+  afterRollback,
+  runInTransaction,
+  Transactional,
+} from 'typeorm-transactional';
 
 import { HookLog } from './hook-log';
 import { Visit } from './visit.entity';
+
+const rowsToLines = () =>
+  new Transform({
+    writableObjectMode: true,
+    transform: ({ page }: Visit, _encoding, done) => done(null, `${page}\n`),
+  });
 
 @Injectable()
 export class VisitsService {
@@ -26,6 +40,17 @@ export class VisitsService {
     await this.record(page);
 
     throw new Error(`failed after recording ${page}`);
+  }
+
+  @Transactional()
+  async exportTo(destination: Writable) {
+    afterCompletion(({ status }) => this.hookLog.add(`export ${status}`));
+
+    const rows = await this.visits
+      .createQueryBuilder('visit')
+      .select('visit.page', 'page')
+      .stream();
+    await pipeline(rows, rowsToLines(), destination);
   }
 
   isolationLevel() {

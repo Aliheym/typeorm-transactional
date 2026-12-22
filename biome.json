@@ -32,7 +32,7 @@
   },
   "overrides": [
     {
-      "includes": ["src/nest/**", "integration/nest/**"],
+      "includes": ["src/nest/**", "integration/graphql/**", "integration/nest/**"],
       "javascript": { "parser": { "unsafeParameterDecoratorsEnabled": true } },
       "linter": {
         "rules": {
