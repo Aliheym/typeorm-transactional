@@ -23,7 +23,7 @@ For what we test, see [Databases](./databases.md#what-we-test) and [Other framew
 | 1.0 | `typeorm-transactional@next` | new features and fixes |
 | 0.x | `typeorm-transactional` | fixes only |
 
-1.0 is a new version with a new API. This site is about 1.0. For 0.x, see [its README](https://github.com/Aliheym/typeorm-transactional/tree/main#readme).
+1.0 is a new version with a new API. This site is about 1.0. For 0.x, see [its README](https://github.com/Aliheym/typeorm-transactional/tree/main#readme). When you're ready to switch, [the migration guide](./migration.md) takes you there step by step.
 
 ## How long does 0.x get fixes?
 
