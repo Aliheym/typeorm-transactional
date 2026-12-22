@@ -37,6 +37,15 @@ export default defineConfig({
           { text: 'Monitoring', link: '/monitoring' },
         ],
       },
+      {
+        text: 'Reference',
+        items: [
+          { text: 'API', link: '/api' },
+          { text: 'Error codes', link: '/error-codes' },
+          { text: 'Databases and known limits', link: '/databases' },
+          { text: 'Versions and support', link: '/versions' },
+        ],
+      },
     ],
   },
 });
