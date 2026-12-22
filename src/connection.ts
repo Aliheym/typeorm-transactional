@@ -209,7 +209,7 @@ export class TransactionConnection {
       await this.enter();
 
       const requestedLevel = fromTypeormIsolationLevel(isolationLevel);
-      assertJoinableIsolation(requestedLevel, this.transaction);
+      assertJoinableIsolation(requestedLevel, this.transaction.isolationLevel);
 
       return traceSavepoint('create', this.details, () =>
         this.savepoints.openForView(view, isolationLevel),
