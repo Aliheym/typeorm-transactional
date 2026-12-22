@@ -3,6 +3,7 @@ import type { DataSource, QueryRunner, ReplicationMode } from 'typeorm';
 import { TransactionConnection } from './connection';
 import { dialectOf } from './dialect';
 import { endEach } from './end-each';
+import { causeChainOf } from './error-causes';
 import { CrossDatabaseError, TransactionAlreadyFinishedError } from './errors';
 import { HookCollection } from './hook-collection';
 import type { IsolationLevel, TransactionDefaults, TransactionOptions } from './options';
@@ -91,12 +92,15 @@ export class Transaction implements RollbackUnit {
     return false;
   }
 
-  get lostToConflict() {
-    return [...this.connections.values()].some((connection) => connection.lostToConflict);
-  }
-
   get mayHaveCommitted() {
     return [...this.connections.values()].some((connection) => connection.mayHaveCommitted);
+  }
+
+  lostToConflictWith(error: unknown) {
+    const causes = causeChainOf(error);
+    const connections = [...this.connections.values()];
+
+    return connections.some((connection) => connection.lostToConflictWith(causes));
   }
 
   get details() {
