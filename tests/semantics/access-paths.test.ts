@@ -701,6 +701,42 @@ describe('ways of reaching the database inside a transaction', () => {
   );
 
   scenario(
+    'A64',
+    'a BEGIN whose isolation level the database refuses leaves no transaction open on the connection',
+    added('§5'),
+    async () => {
+      database.refuseNextIsolationLevel();
+      const refused = runInTransaction(() => ledger.write('a'), { isolationLevel: 'serializable' });
+      await expectTransactionalError(refused, 'TransactionBeginError');
+
+      await ledger.write('outside');
+
+      expect(await ledger.committedLabels()).toEqual(['outside']);
+    },
+    { onlyOn: 'abortsTransactionOnStatementError' },
+  );
+
+  scenario(
+    'A65',
+    'a BEGIN that fails on the one SQLite connection leaves a transaction opened with raw SQL alone',
+    added('§5'),
+    async () => {
+      await ledger.dataSource.query('BEGIN');
+      await ledger.dataSource.query("INSERT INTO ledger (label) VALUES ('raw')");
+
+      await expectTransactionalError(
+        runInTransaction(() => ledger.write('a')),
+        'TransactionBeginError',
+      );
+      await ledger.dataSource.query('COMMIT');
+      await runInTransaction(() => ledger.write('next'));
+
+      expect(await ledger.committedLabels()).toEqual(['next', 'raw']);
+    },
+    { notOn: 'connectionPool' },
+  );
+
+  scenario(
     'A31',
     'a savepoint that fails after the database created it is rolled back and the outer still commits',
     added('§5'),

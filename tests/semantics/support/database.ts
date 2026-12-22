@@ -40,6 +40,7 @@ export interface TestDatabase {
   failWithSnapshotConflict(query: Query): Promise<unknown>;
   connectionId(query: Query): Promise<number>;
   killConnection(query: Query, id: number): Promise<unknown>;
+  refuseNextIsolationLevel(): void;
   limitLockWait(query: Query): Promise<unknown>;
   errors: {
     isAbortedTransaction(error: unknown): boolean;

@@ -56,6 +56,7 @@ export const sqliteDatabase = (driver: SqliteDriver): TestDatabase => ({
   failWithSnapshotConflict: async () => undefined,
   connectionId: async () => 0,
   killConnection: async () => undefined,
+  refuseNextIsolationLevel: () => undefined,
   limitLockWait: async () => undefined,
   currentDatabaseName: async () => undefined,
   errors: {

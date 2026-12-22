@@ -87,6 +87,7 @@ export const mysql: TestDatabase = {
     return Number(row?.id);
   },
   killConnection: (query, id) => query(`KILL ${id}`),
+  refuseNextIsolationLevel: () => undefined,
   limitLockWait: (query) => query('SET SESSION innodb_lock_wait_timeout = 1'),
   currentDatabaseName: async (query) => {
     const [row] = (await query('SELECT DATABASE() AS name')) as { name: string }[];
