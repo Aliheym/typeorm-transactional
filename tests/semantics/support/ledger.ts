@@ -34,12 +34,16 @@ const createCustomRepository = (repository: Repository<Entry>) =>
 
 export class SubscriberFailure extends Error {}
 
-const pendingFailures = { start: 0, rollback: 0 };
+const pendingFailures = { start: 0, commit: 0, rollback: 0 };
 
 type FailingEvent = keyof typeof pendingFailures;
 
 export const failNextTransactionStart = () => {
   pendingFailures.start += 1;
+};
+
+export const failAfterNextTransactionCommit = () => {
+  pendingFailures.commit += 1;
 };
 
 export const failNextTransactionRollback = () => {
@@ -56,6 +60,10 @@ const failIfPending = (event: FailingEvent) => {
 class FailingTransactionEventsSubscriber implements EntitySubscriberInterface {
   afterTransactionStart() {
     failIfPending('start');
+  }
+
+  afterTransactionCommit() {
+    failIfPending('commit');
   }
 
   beforeTransactionRollback() {

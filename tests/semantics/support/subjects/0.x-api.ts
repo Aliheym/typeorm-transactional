@@ -33,6 +33,7 @@ export const subjectOver0xApi = (name: SubjectName, api: ReleasedApi): Subject =
     if (options.readOnly !== undefined) missingIn0x('readOnly');
     if (options.noRollbackFor !== undefined) missingIn0x('noRollbackFor');
     if (options.onHookError !== undefined) missingIn0x('onHookError');
+    if (options.retry !== undefined) missingIn0x('retry');
 
     return {
       propagation: options.propagation && propagations[options.propagation],
@@ -46,6 +47,7 @@ export const subjectOver0xApi = (name: SubjectName, api: ReleasedApi): Subject =
     TransactionalError: api.TransactionalError,
     enableTransactional: (dataSource, dataSourceName, options) => {
       if (options?.implicit !== undefined) missingIn0x('implicit');
+      if (options?.retry !== undefined) missingIn0x('retry');
       api.addTransactionalDataSource({ name: dataSourceName, dataSource });
     },
     disableTransactional: () => missingIn0x('disableTransactional'),

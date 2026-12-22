@@ -1,3 +1,5 @@
+import { setTimeout as sleep } from 'node:timers/promises';
+
 import type { DataSource } from 'typeorm';
 
 import { currentScope, runInScope } from './context';
@@ -16,6 +18,7 @@ import {
   resolveDataSource,
   soleImplicitDataSource,
 } from './registry';
+import { delayBeforeRetry } from './retry';
 import { type RollbackUnit, rollsBackOn } from './rollback-unit';
 import { SavepointLayer } from './savepoint-layer';
 import { liveUnitOn, type Scope } from './scope';
@@ -295,12 +298,12 @@ const endOwnTransaction = async <T>(
   return { ending, completion: rolledBackCompletion(ending) };
 };
 
-const finishOwnTransaction = async <T>(
+const endAfterBeforeCommitHooks = async <T>(
   rules: CallRules,
   scope: Scope,
   transaction: Transaction,
   result: Ending<T>,
-  participant: RollbackUnit | undefined,
+  participant?: RollbackUnit,
 ) => {
   const committable = withRollbackOnly(result, transaction);
   const willCommit = outcomeAfter(committable, rules.options, transaction) === 'commit';
@@ -313,14 +316,17 @@ const finishOwnTransaction = async <T>(
   );
   const ending = withRollbackOnly(afterBeforeCommit, transaction);
 
-  const ended = await endOwnTransaction(transaction, rules, ending, participant);
+  return endOwnTransaction(transaction, rules, ending, participant);
+};
+
+const runAfterHooksOf = async <T>(transaction: Transaction, ended: EndedTransaction<T>) => {
   const settingsOf = () => transaction.settings;
   await runAfterHooksWithoutScope(transaction.hooks, ended.completion, settingsOf);
 
   return valueOrThrow(ended.ending);
 };
 
-const runInOwnTransaction = async <T>(call: Call<T>, participant?: RollbackUnit) => {
+const runInNewTransaction = async <T>(call: Call<T>, participant?: RollbackUnit) => {
   const { fn, options, tolerances, outer, dataSource } = call;
   const transaction = new Transaction(options, dataSource, tolerances);
   const scope: Scope = {
@@ -333,12 +339,44 @@ const runInOwnTransaction = async <T>(call: Call<T>, participant?: RollbackUnit)
 
   const result = await settle(async () => runInScope(scope, fn));
 
-  const usedOnlyOuterTransactions = participant !== undefined && !transaction.hasConnections;
+  return { transaction, scope, result };
+};
+
+const delayBeforeNextAttempt = (
+  attempt: number,
+  transaction: Transaction,
+  { ending, completion }: EndedTransaction<unknown>,
+) => {
+  const isRolledBackFailure = ending.failed && completion.status === 'rolledBack';
+  if (!isRolledBackFailure || transaction.mayHaveCommitted) return undefined;
+
+  const { settings, lostToConflict } = transaction;
+  return delayBeforeRetry({ number: attempt, error: ending.error, settings, lostToConflict });
+};
+
+const runInOwnTransaction = async <T>(call: Call<T>): Promise<T> => {
+  for (let attempt = 1; ; attempt += 1) {
+    const { transaction, scope, result } = await runInNewTransaction(call);
+    const ended = await endAfterBeforeCommitHooks(call, scope, transaction, result);
+
+    const delay = delayBeforeNextAttempt(attempt, transaction, ended);
+    if (delay === undefined) return runAfterHooksOf(transaction, ended);
+
+    await sleep(delay);
+  }
+};
+
+const runAsParticipant = async <T>(call: Call<T>, participant: RollbackUnit) => {
+  const { transaction, scope, result } = await runInNewTransaction(call, participant);
+
+  const usedOnlyOuterTransactions = !transaction.hasConnections;
   if (usedOnlyOuterTransactions) {
     return finishAsParticipant(transaction, call, result, participant);
   }
 
-  return finishOwnTransaction(call, scope, transaction, result, participant);
+  const ended = await endAfterBeforeCommitHooks(call, scope, transaction, result, participant);
+
+  return runAfterHooksOf(transaction, ended);
 };
 
 const joinsUnclaimedOuter = (dataSource: DataSource | undefined, propagation: Propagation) =>
@@ -372,7 +410,7 @@ const runRequired = <T>(call: Call<T>, active: RollbackUnit | undefined) => {
 
   assertIsolationOnTheOnlyDataSource(call, active);
 
-  return runInOwnTransaction(call, active);
+  return runAsParticipant(call, active);
 };
 
 const runSupports = <T>(call: Call<T>, active: RollbackUnit | undefined) => {

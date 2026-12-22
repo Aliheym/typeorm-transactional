@@ -233,7 +233,7 @@ export class InvalidOptionError extends TransactionalError {
     readonly value: string,
     readonly fix: string,
   ) {
-    super(`Unknown ${option} '${value}'. ${fix}`);
+    super(`Invalid ${option} '${value}'. ${fix}`);
   }
 }
 

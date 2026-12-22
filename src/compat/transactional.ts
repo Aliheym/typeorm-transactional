@@ -72,7 +72,7 @@ const runCall = async <T>(work: Work<T>, options: WrapInTransactionOptions = {})
   };
 
   try {
-    return await runInsideCallContext(() => runTolerating(legacyTolerances(), work, coreOptions));
+    return await runTolerating(legacyTolerances(), () => runInsideCallContext(work), coreOptions);
   } catch (error) {
     restoreLegacyName(error);
 

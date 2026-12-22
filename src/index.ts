@@ -40,6 +40,7 @@ export {
   IsolationLevel,
   type NoRollbackFor,
   Propagation,
+  type RetryOptions,
   type TransactionDefaults,
   type TransactionOptions,
 } from './options';

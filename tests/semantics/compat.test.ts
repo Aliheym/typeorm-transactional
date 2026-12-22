@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { runInTransaction as runInCoreTransaction } from '../../src';
+import { enableTransactional, runInTransaction as runInCoreTransaction } from '../../src';
 import {
   IsolationLevel,
   initializeTransactionalContext,
@@ -256,6 +256,27 @@ describe.runIf(subject.name === 'compat')('typeorm-transactional/compat', () => 
 
       await expect(outcome).rejects.toBeInstanceOf(Abort);
       expect(await ledger.committedLabels()).toEqual([]);
+    });
+
+    it('a 0.x call retries when its DataSource is enabled with retry', async () => {
+      enableTransactional(ledger.dataSource, {
+        retry: { attempts: 2, delay: 0, on: (error) => error instanceof Abort },
+      });
+      const committed: string[] = [];
+      let attempt = 0;
+
+      await runInTransaction(async () => {
+        attempt += 1;
+        const label = `attempt ${attempt}`;
+        runOnTransactionCommit(() => committed.push(label));
+        await ledger.write(label);
+        if (attempt === 1) throw new Abort();
+      });
+      await nextMacrotask();
+      enableTransactional(ledger.dataSource);
+
+      expect(committed).toEqual(['attempt 2']);
+      expect(await ledger.committedLabels()).toEqual(['attempt 2']);
     });
 
     it('a caught failure of a 1.0 call rolls the transaction back', async () => {

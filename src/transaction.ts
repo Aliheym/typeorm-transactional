@@ -97,6 +97,14 @@ export class Transaction implements RollbackUnit {
     return false;
   }
 
+  get lostToConflict() {
+    return [...this.connections.values()].some((connection) => connection.lostToConflict);
+  }
+
+  get mayHaveCommitted() {
+    return [...this.connections.values()].some((connection) => connection.mayHaveCommitted);
+  }
+
   holdsConnectionOn(dataSource: DataSource) {
     return this.connections.get(dataSource)?.holdsConnection ?? false;
   }

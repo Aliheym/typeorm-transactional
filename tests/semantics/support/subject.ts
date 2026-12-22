@@ -12,6 +12,12 @@ export type Propagation =
 export type IsolationLevel =
   'readUncommitted' | 'readCommitted' | 'repeatableRead' | 'serializable';
 
+interface RetryOptions {
+  attempts: number;
+  delay?: number | ((attempt: number) => number);
+  on?: (error: unknown) => boolean;
+}
+
 export interface TransactionOptions {
   propagation?: Propagation;
   isolationLevel?: IsolationLevel;
@@ -19,11 +25,13 @@ export interface TransactionOptions {
   readOnly?: boolean;
   noRollbackFor?: (abstract new (...args: never[]) => Error)[] | ((error: unknown) => boolean);
   onHookError?: (error: unknown) => void;
+  retry?: number | RetryOptions;
 }
 
 export interface SetupOptions {
   implicit?: boolean;
   isolationLevel?: IsolationLevel;
+  retry?: number | RetryOptions;
 }
 
 export interface CurrentTransaction {
