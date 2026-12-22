@@ -118,6 +118,27 @@ describe('retrying after a transaction conflict', () => {
   );
 
   scenario(
+    'R29',
+    'a row that changed since it was read, as MariaDB reports a snapshot conflict, runs the call again',
+    added('§11'),
+    async () => {
+      let runs = 0;
+
+      await runInTransaction(
+        async () => {
+          runs += 1;
+          await ledger.write(`attempt ${runs}`);
+          if (runs === 1) await ledger.failWithSnapshotConflict();
+        },
+        { retry: 2 },
+      );
+
+      expect(await ledger.committedLabels()).toEqual(['attempt 2']);
+    },
+    { onlyOn: 'rollsBackTransactionOnDeadlock' },
+  );
+
+  scenario(
     'R22',
     'a call that caught the deadlock and failed on a later query runs again too',
     added('§11'),

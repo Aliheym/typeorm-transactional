@@ -78,6 +78,7 @@ export const postgres: TestDatabase = {
     return level;
   },
   failWithError: (query) => query('SELECT 1 / 0'),
+  failWithSnapshotConflict: async () => undefined,
   connectionId: async (query) => {
     const [row] = (await query('SELECT pg_backend_pid() AS id')) as { id: number }[];
     return Number(row?.id);
