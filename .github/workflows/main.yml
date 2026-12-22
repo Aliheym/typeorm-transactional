@@ -59,6 +59,9 @@ jobs:
           npm install --no-audit --no-fund @nestjs/common@^12 @nestjs/core@^12 @nestjs/typeorm@^12 reflect-metadata rxjs
           node package-entry-smoke-test.mjs typeorm-transactional/nest typeorm-transactional/nest/testing
 
+      - name: Compile against the published types with TypeScript 5.0 to latest
+        run: scripts/check-published-types.sh "$RUNNER_TEMP"/typeorm-transactional-*.tgz
+
       - name: Check the TypeORM peer dependency range
         run: scripts/check-typeorm-peer-range.sh "$RUNNER_TEMP"/typeorm-transactional-*.tgz
 
