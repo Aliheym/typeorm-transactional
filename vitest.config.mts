@@ -5,6 +5,7 @@ export default defineConfig({
     projects: [
       { test: { name: 'unit', include: ['tests/unit/**/*.test.ts'] } },
       'tests/semantics/vitest.config.mts',
+      'integration/nest/vitest.config.mts',
     ],
   },
 });
