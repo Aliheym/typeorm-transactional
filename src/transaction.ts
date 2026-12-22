@@ -2,6 +2,7 @@ import type { DataSource, QueryRunner, ReplicationMode } from 'typeorm';
 
 import { TransactionConnection } from './connection';
 import { dialectOf } from './dialect';
+import { endEach } from './end-each';
 import { CrossDatabaseError, TransactionAlreadyFinishedError } from './errors';
 import { HookCollection } from './hook-collection';
 import type { IsolationLevel, TransactionDefaults, TransactionOptions } from './options';
@@ -24,17 +25,6 @@ export const withoutUnset = <T extends object>(values: T) => {
   );
 
   return Object.fromEntries(definedEntries) as T;
-};
-
-export const endEach = async <T>(items: Iterable<T>, end: (item: T) => Promise<void>) => {
-  let firstFailure: { error: unknown } | undefined;
-  for (const item of items) {
-    await end(item).catch((error: unknown) => {
-      firstFailure ??= { error };
-    });
-  }
-
-  if (firstFailure) throw firstFailure.error;
 };
 
 const settingsOn = (ownSettings: TransactionDefaults, dataSource: DataSource | undefined) => {
@@ -115,8 +105,8 @@ export class Transaction implements RollbackUnit {
     return this.connections.get(dataSource)?.holdsConnection ?? false;
   }
 
-  markRollbackOnly(cause: unknown) {
-    markRollbackOnly(this, cause);
+  markRollbackOnly(cause: unknown, failedCall?: string) {
+    markRollbackOnly(this, cause, failedCall);
   }
 
   requestRollback() {

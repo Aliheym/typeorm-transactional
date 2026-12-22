@@ -1,14 +1,10 @@
-import { runInScope } from './context';
-import type { Completion, HookCollection, HookErrorHandler } from './hook-collection';
-
-interface HeldHooks {
-  hooks: HookCollection;
-  onError: HookErrorHandler;
-}
+import type { RunAfterHooks } from './after-hooks';
+import { endEach } from './end-each';
+import type { Completion } from './hook-collection';
 
 interface TestingMode {
   holdsHooks: boolean;
-  held: HeldHooks[];
+  held: RunAfterHooks[];
 }
 
 let testingMode: TestingMode | undefined;
@@ -25,19 +21,17 @@ export const isTestingMode = () => testingMode !== undefined;
 
 export const holdsHooksForFlush = () => testingMode?.holdsHooks ?? false;
 
-export const holdForFlush = (hooks: HookCollection, onError: HookErrorHandler) => {
+export const holdForFlush = (runAfterHooks: RunAfterHooks) => {
   if (!testingMode?.holdsHooks) return false;
 
-  testingMode.held.push({ hooks, onError });
+  testingMode.held.push(runAfterHooks);
   return true;
 };
 
 export const flushHeldHooks = async (completion: Completion) => {
-  while (testingMode?.held.length) {
-    const batch = testingMode.held.splice(0);
+  const heldUntilEmpty = function* () {
+    while (testingMode?.held.length) yield* testingMode.held.splice(0);
+  };
 
-    for (const { hooks, onError } of batch) {
-      await runInScope(undefined, () => hooks.runAfter(completion, onError));
-    }
-  }
+  await endEach(heldUntilEmpty(), (runAfterHooks) => runAfterHooks(completion));
 };

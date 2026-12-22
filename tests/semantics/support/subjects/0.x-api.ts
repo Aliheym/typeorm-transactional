@@ -33,6 +33,7 @@ export const subjectOver0xApi = (name: SubjectName, api: ReleasedApi): Subject =
     if (options.readOnly !== undefined) missingIn0x('readOnly');
     if (options.noRollbackFor !== undefined) missingIn0x('noRollbackFor');
     if (options.onHookError !== undefined) missingIn0x('onHookError');
+    if (options.rejectOnHookError !== undefined) missingIn0x('rejectOnHookError');
     if (options.retry !== undefined) missingIn0x('retry');
 
     return {

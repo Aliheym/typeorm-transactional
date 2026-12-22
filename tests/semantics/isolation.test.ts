@@ -147,6 +147,24 @@ describe('isolation levels', () => {
   );
 
   scenario(
+    'I13',
+    'the mismatch error names the call that asked for the stricter level',
+    added('§8'),
+    async () => {
+      const readBalances = () => currentIsolation();
+
+      const outcome = runInTransaction(() =>
+        runInTransaction(readBalances, { isolationLevel: 'serializable' }),
+      );
+
+      const error = await expectTransactionalError(outcome, 'IsolationLevelMismatchError');
+      expect(error).toMatchObject({ callName: 'readBalances' });
+      expect(error.message).toContain('readBalances() asks for serializable');
+    },
+    { onlyOn: 'isolationStricterThanDefault' },
+  );
+
+  scenario(
     'I09',
     'a caught isolation mismatch leaves the outer transaction able to commit',
     added('§6'),

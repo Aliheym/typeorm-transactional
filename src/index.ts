@@ -13,6 +13,7 @@ export {
   type AnyTransactionalError,
   CrossDatabaseError,
   DataSourceNameTakenError,
+  HooksFailedError,
   InvalidOptionError,
   IsolationLevelMismatchError,
   isTransactionalError,
@@ -36,6 +37,7 @@ export {
 } from './errors';
 export type { Completion } from './hook-collection';
 export {
+  type AfterCommitOptions,
   type AfterHookOptions,
   afterCommit,
   afterCompletion,
