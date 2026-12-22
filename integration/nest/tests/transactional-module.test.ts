@@ -49,8 +49,13 @@ describe('TransactionalModule.forRoot()', () => {
     return app;
   };
 
-  const startApp = (transactional?: AppOptions['transactional']) =>
-    start({ imports: [AppModule.with({ ...databases.options, transactional })] });
+  const startApp = (
+    transactional?: AppOptions['transactional'],
+    otherModules: DynamicModule[] = [],
+  ) =>
+    start({
+      imports: [AppModule.with({ ...databases.options, transactional }), ...otherModules],
+    });
 
   const closeApp = async () => {
     const closing = app;
@@ -169,6 +174,15 @@ describe('TransactionalModule.forRoot()', () => {
 
     await expect(visits.recordThenFail('home')).rejects.toThrow('failed after recording home');
     expect(await databases.main.savedPages()).toEqual([]);
+  });
+
+  it('keeps the options of the default DataSource when another module lists only others', async () => {
+    const started = await startApp(
+      { dataSources: { default: { isolationLevel: 'serializable' } } },
+      [TransactionalModule.forRoot({ dataSources: { reporting: {} } })],
+    );
+
+    expect(await started.get(VisitsService).isolationLevel()).toBe('serializable');
   });
 
   it('starts without a default DataSource when others are listed', async () => {
