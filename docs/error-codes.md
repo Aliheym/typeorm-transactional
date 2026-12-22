@@ -42,7 +42,7 @@ Use the sessions of the MongoDB driver instead.
 
 `InvalidOptionError`. An option has a value that doesn't exist. The message tells you what to write instead.
 
-If you're coming from 0.x: `'REQUIRES_NEW'` is now `'requiresNew'`, and the others changed in the same way.
+If you're coming from 0.x: `'REQUIRES_NEW'` is now `'requiresNew'`, and the others changed in the same way. See [Moving from 0.x to 1.0](./migration.md).
 
 ## Starting and joining
 
