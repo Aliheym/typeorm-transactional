@@ -49,12 +49,14 @@ Some statements, such as `CREATE TABLE`, commit the transaction in MySQL right a
 
 TypeORM uses a single connection for SQLite. That has a few consequences:
 
-- Transactions run one after another. A second one waits until the first has ended.
+- Transactions run one after another. A second one waits until the first has ended. This includes a plain `dataSource.transaction()`.
+- Inside a transaction, don't wait for work that starts its own transaction elsewhere, for example in a queue worker, or in a transactional method that a TypeORM subscriber awaits on commit. Each would wait for the other forever.
+- Two DataSources that open the same file don't wait for each other. If both write at the same time, one of them fails with `database is locked`. Use one DataSource per file.
 - `requiresNew` and `notSupported` need a second connection, so they're rejected inside a transaction. Use `nested`.
 - `readOnly: true` is accepted, but writes still go through.
 
 ::: warning Writes outside a transaction
-If one part of your app writes *without* a transaction while another part has one open, both use the same connection. That write becomes a part of the open transaction, and disappears if it rolls back. On SQLite, put all your writes in transactions.
+If one part of your app writes *without* a transaction while another part has one open, both use the same connection. That write becomes a part of the open transaction, and disappears if it rolls back. On SQLite, put all your writes in `@Transactional()`, `runInTransaction()` or `dataSource.transaction()`. A transaction you start yourself with `queryRunner.startTransaction()` doesn't wait for its turn.
 :::
 
 ## Limits on every database

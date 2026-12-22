@@ -8,7 +8,6 @@ import {
   fromTypeormIsolationLevel,
   type TypeormIsolationLevel,
   toTypeormIsolationLevel,
-  waitForTurnToTransact,
 } from './dialect';
 import { isObject } from './error-causes';
 import {
@@ -22,7 +21,7 @@ import {
 import { assertJoinableIsolation } from './isolation';
 import { isReadable, OpenStreams } from './open-streams';
 import type { TransactionDefaults } from './options';
-import { QueryRunnerView } from './query-runner-view';
+import { connectionOfView, QueryRunnerView } from './query-runner-view';
 import { describeDataSource, nameOf } from './registry';
 import type { SavepointLayer } from './savepoint-layer';
 import {
@@ -33,6 +32,7 @@ import {
 } from './savepoint-stack';
 import { enclosingTransactionHolds, isInsideLayer, savepointLayersFor } from './scope';
 import type { Outcome, Transaction } from './transaction';
+import { CallTurn } from './turns';
 
 type AnyMethod = (...args: unknown[]) => unknown;
 
@@ -105,7 +105,6 @@ export class TransactionConnection {
   private readonly inFlight = new Set<Promise<unknown>>();
   private readonly openStreams = new OpenStreams();
   private connectionLoss: ConnectionLoss | undefined;
-  private readonly views = new WeakSet<QueryRunner>();
   private began: Promise<void> | undefined;
   holdsConnection = false;
   private ownLevel = 1;
@@ -113,7 +112,7 @@ export class TransactionConnection {
   private readonly raisedConflicts = new WeakSet<object>();
   private endedByDatabase: { error: unknown } | undefined;
   private commitSent = false;
-  private endTurn = ignore;
+  private turn: CallTurn | undefined;
 
   constructor(
     private readonly transaction: Transaction,
@@ -150,14 +149,11 @@ export class TransactionConnection {
   }
 
   createQueryRunner(): QueryRunner {
-    const { proxy } = new QueryRunnerView(this, this.runner);
-    this.views.add(proxy);
-
-    return proxy;
+    return new QueryRunnerView(this, this.runner).proxy;
   }
 
   owns(queryRunner: QueryRunner) {
-    return this.views.has(queryRunner);
+    return connectionOfView(queryRunner) === this;
   }
 
   createEntityManager(view: QueryRunner) {
@@ -324,9 +320,7 @@ export class TransactionConnection {
       throw new Error(`readOnly transactions are not supported on ${this.dialect.type}`);
     }
 
-    if (this.dialect.sharesOneQueryRunner) {
-      this.endTurn = await waitForTurnToTransact(this.dataSource);
-    }
+    if (this.dialect.sharesOneQueryRunner) this.turn = await CallTurn.waitFor(this.dataSource);
 
     if (statements.beforeBegin) await this.runner.query(statements.beforeBegin);
 
@@ -365,10 +359,14 @@ export class TransactionConnection {
     if (!begun) return;
 
     try {
-      await this.finishTransaction(outcome);
+      await this.whileEndingCall(() => this.finishTransaction(outcome));
     } finally {
       await this.release();
     }
+  }
+
+  private whileEndingCall(end: () => Promise<void>) {
+    return this.turn ? this.turn.runWhileEnding(end) : end();
   }
 
   private async finishTransaction(outcome: Outcome) {
@@ -440,6 +438,6 @@ export class TransactionConnection {
     if (!this.dialect.sharesOneQueryRunner) await this.runner.release();
 
     this.holdsConnection = false;
-    this.endTurn();
+    this.turn?.end();
   }
 }

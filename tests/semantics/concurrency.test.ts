@@ -1,11 +1,14 @@
+import type { EntitySubscriberInterface } from 'typeorm';
 import { describe, expect } from 'vitest';
 import { added, change, same, scenario } from './support/intent';
 import { createBarrier, createLatch, nextMacrotask } from './support/latch';
-import { useLedger } from './support/ledger';
+import { type Ledger, useLedger } from './support/ledger';
 import {
   Abort,
+  expectToAbort,
   expectTransactionalError,
   runWith,
+  swallow,
   swallowAbort,
   writeThenFailWith,
   writeWith,
@@ -15,6 +18,24 @@ import { byVersion, forVersion, type Propagation, subject } from './support/subj
 const { runInTransaction, afterCommit } = subject;
 
 const ledger = useLedger();
+
+const macrotasks = async (count: number) => {
+  for (let passed = 0; passed < count; passed += 1) await nextMacrotask();
+};
+
+const withSubscriber = async (
+  { dataSource }: Ledger,
+  subscriber: EntitySubscriberInterface,
+  body: () => Promise<unknown>,
+) => {
+  dataSource.subscribers.push(subscriber);
+
+  try {
+    await body();
+  } finally {
+    dataSource.subscribers.splice(dataSource.subscribers.indexOf(subscriber), 1);
+  }
+};
 
 const runSiblings = (propagation: Propagation) =>
   runInTransaction(() =>
@@ -507,6 +528,300 @@ describe('concurrent transactions on a database with one connection', () => {
     async () => {
       await writeOutsideWhileAFailingTransactionIsOpen();
 
+      expect(await ledger.committedLabels()).toEqual([]);
+    },
+    { notOn: 'connectionPool' },
+  );
+
+  scenario(
+    'C22',
+    'dataSource.transaction() outside a call waits for an open transaction and keeps its own writes',
+    added('§5'),
+    async () => {
+      const outerWrote = createLatch();
+      const outer = runInTransaction(async () => {
+        await ledger.write('outer');
+        outerWrote.open();
+        await nextMacrotask();
+        throw new Abort();
+      });
+
+      await outerWrote.opened;
+      const plain = ledger.dataSource.transaction((manager) =>
+        manager.insert('Entry', { label: 'plain' }),
+      );
+
+      await expect(outer).rejects.toBeInstanceOf(Abort);
+      await plain;
+      expect(await ledger.committedLabels()).toEqual(['plain']);
+    },
+    { notOn: 'connectionPool' },
+  );
+
+  scenario(
+    'C23',
+    'a transactional call waits for an open dataSource.transaction()',
+    added('§5'),
+    async () => {
+      const plainWrote = createLatch();
+      const plain = ledger.dataSource.transaction(async (manager) => {
+        await manager.insert('Entry', { label: 'plain' });
+        plainWrote.open();
+        await nextMacrotask();
+        throw new Abort();
+      });
+
+      await plainWrote.opened;
+      const call = runInTransaction(() => ledger.write('call'));
+
+      await expect(plain).rejects.toBeInstanceOf(Abort);
+      await call;
+      expect(await ledger.committedLabels()).toEqual(['call']);
+    },
+    { notOn: 'connectionPool' },
+  );
+
+  scenario(
+    'C24',
+    'transactions started inside dataSource.transaction() are savepoints in it, not waiting for it',
+    added('§5'),
+    async () => {
+      await ledger.dataSource.transaction(async (manager) => {
+        await manager.insert('Entry', { label: 'plain' });
+        await runInTransaction(() => ledger.write('call'));
+        await ledger.dataSource.transaction((inner) => inner.insert('Entry', { label: 'inner' }));
+        await swallowAbort(writeThenFailWith(ledger, 'required', 'undone'));
+      });
+
+      expect(await ledger.committedLabels()).toEqual(['call', 'inner', 'plain']);
+    },
+    { notOn: 'connectionPool' },
+  );
+
+  scenario(
+    'C25',
+    'work left running by dataSource.transaction() waits its turn after that transaction ended',
+    added('§5'),
+    async () => {
+      const plainEnded = createLatch();
+      let leftRunning: Promise<void> | undefined;
+      await ledger.dataSource.transaction(async () => {
+        leftRunning = plainEnded.opened.then(() => runInTransaction(() => ledger.write('late')));
+      });
+
+      const outer = runInTransaction(async () => {
+        await ledger.write('outer');
+        plainEnded.open();
+        await nextMacrotask();
+        throw new Abort();
+      });
+
+      await expect(outer).rejects.toBeInstanceOf(Abort);
+      await leftRunning;
+      expect(await ledger.committedLabels()).toEqual(['late']);
+    },
+    { notOn: 'connectionPool' },
+  );
+
+  scenario(
+    'C26',
+    'parallel calls inside dataSource.transaction() take turns, each with its own outcome',
+    added('§5'),
+    async () => {
+      await ledger.dataSource.transaction(async () => {
+        await Promise.allSettled([
+          runInTransaction(async () => {
+            await ledger.write('undone');
+            await nextMacrotask();
+            throw new Abort();
+          }),
+          runInTransaction(() => ledger.write('kept')),
+        ]);
+      });
+
+      expect(await ledger.committedLabels()).toEqual(['kept']);
+    },
+    { notOn: 'connectionPool' },
+  );
+
+  scenario(
+    'C28',
+    'a failed dataSource.transaction() also undoes the parallel call that was still running, and nothing else',
+    added('§5'),
+    async () => {
+      let stillRunning: Promise<unknown> | undefined;
+      const plain = ledger.dataSource.transaction(async (manager) => {
+        await manager.insert('Entry', { label: 'plain' });
+        const failing = writeThenFailWith(ledger, 'required', 'failing');
+        stillRunning = runInTransaction(async () => {
+          await ledger.write('parallel');
+          await nextMacrotask();
+        });
+        await Promise.all([failing, stillRunning]);
+      });
+      const next = runInTransaction(() => ledger.write('next'));
+
+      await expect(plain).rejects.toBeInstanceOf(Abort);
+      await swallow(stillRunning as Promise<unknown>);
+      await next;
+      expect(await ledger.committedLabels()).toEqual(['next']);
+    },
+    { notOn: 'connectionPool' },
+  );
+
+  scenario(
+    'C29',
+    'the manager of dataSource.transaction() opens a savepoint inside a call that joined that transaction',
+    added('§5'),
+    async () => {
+      await ledger.dataSource.transaction(async (manager) => {
+        await runInTransaction(async () => {
+          await ledger.write('call');
+          await manager.transaction((inner) => inner.insert('Entry', { label: 'inner' }));
+        });
+      });
+
+      expect(await ledger.committedLabels()).toEqual(['call', 'inner']);
+    },
+    { notOn: 'connectionPool' },
+  );
+
+  scenario(
+    'C30',
+    'a subscriber that awaits dataSource.transaction() after a commit does not wait for the call that waits for it',
+    added('§5'),
+    async () => {
+      let isAudited = false;
+      const audit = async () => {
+        if (isAudited) return;
+
+        isAudited = true;
+        await ledger.dataSource.transaction((manager) =>
+          manager.insert('Entry', { label: 'audit' }),
+        );
+      };
+
+      await withSubscriber(ledger, { afterTransactionCommit: audit }, () =>
+        runInTransaction(() => ledger.write('call')),
+      );
+
+      expect(await ledger.committedLabels()).toEqual(['audit', 'call']);
+    },
+    { notOn: 'connectionPool' },
+  );
+
+  scenario(
+    'C31',
+    'the manager of an outer transaction that has not begun opens a savepoint inside a REQUIRES_NEW call',
+    added('§5'),
+    async () => {
+      await runInTransaction(async () => {
+        const { manager } = ledger.dataSource.createQueryRunner();
+        await runWith('requiresNew', () =>
+          manager.transaction((inner) => inner.insert('Entry', { label: 'inner' })),
+        );
+      });
+
+      expect(await ledger.committedLabels()).toEqual(['inner']);
+    },
+    { notOn: 'connectionPool' },
+  );
+
+  scenario(
+    'C32',
+    'a call left running that starts while dataSource.transaction() commits keeps its own outcome',
+    added('§5'),
+    async () => {
+      const committing = createLatch();
+      const commitSlowly = async () => {
+        committing.open();
+        await macrotasks(3);
+      };
+      let leftRunning: Promise<void> | undefined;
+
+      await withSubscriber(ledger, { beforeTransactionCommit: commitSlowly }, () =>
+        ledger.dataSource.transaction(async () => {
+          leftRunning = committing.opened.then(() =>
+            expectToAbort(async () => {
+              await ledger.write('late');
+              await macrotasks(6);
+            }),
+          );
+        }),
+      );
+      await leftRunning;
+      await runInTransaction(() => ledger.write('next'));
+
+      expect(await ledger.committedLabels()).toEqual(['next']);
+    },
+    { notOn: 'connectionPool' },
+  );
+
+  scenario(
+    'C33',
+    'a call that a subscriber starts after a commit without awaiting it runs on its own after that call',
+    added('§5'),
+    async () => {
+      let background: Promise<unknown> | undefined;
+      const startInBackground = async () => {
+        background ??= runInTransaction(async () => {
+          await ledger.write('background');
+          await macrotasks(6);
+          throw new Abort();
+        });
+        await macrotasks(3);
+      };
+
+      await withSubscriber(ledger, { beforeTransactionCommit: startInBackground }, () =>
+        runInTransaction(() => ledger.write('call')),
+      );
+
+      await expect(background).rejects.toBeInstanceOf(Abort);
+      expect(await ledger.committedLabels()).toEqual(['call']);
+    },
+    { notOn: 'connectionPool' },
+  );
+
+  scenario(
+    'C34',
+    'parallel dataSource.transaction() calls that a subscriber starts after a commit take turns, also with the next call',
+    added('§5'),
+    async () => {
+      const insertSlowly = (label: string) =>
+        ledger.dataSource.transaction(async (manager) => {
+          await manager.insert('Entry', { label });
+          await macrotasks(3);
+          if (label === 'undone') throw new Abort();
+        });
+      let audits: Promise<unknown> | undefined;
+      const startAudits = () => {
+        audits ??= Promise.allSettled([insertSlowly('undone'), insertSlowly('kept')]);
+      };
+
+      await withSubscriber(ledger, { afterTransactionCommit: startAudits }, async () => {
+        await runInTransaction(() => ledger.write('call'));
+        await runInTransaction(() => ledger.write('next'));
+      });
+
+      await audits;
+      expect(await ledger.committedLabels()).toEqual(['call', 'kept', 'next']);
+    },
+    { notOn: 'connectionPool' },
+  );
+
+  scenario(
+    'C27',
+    'dataSource.transaction() in a NOT_SUPPORTED call inside a transaction is refused, not left waiting',
+    added('§5'),
+    async () => {
+      const outcome = runInTransaction(async () => {
+        await ledger.write('outer');
+        await runWith('notSupported', () =>
+          ledger.dataSource.transaction((manager) => manager.insert('Entry', { label: 'inner' })),
+        );
+      });
+
+      await expectTransactionalError(outcome, 'SingleConnectionError');
       expect(await ledger.committedLabels()).toEqual([]);
     },
     { notOn: 'connectionPool' },
