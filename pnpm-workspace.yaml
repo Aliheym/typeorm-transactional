@@ -3,6 +3,7 @@ packages:
 allowBuilds:
   '@apollo/protobufjs': false
   '@nestjs/core': false
+  esbuild: false
   msgpackr-extract: false
   sqlite3: true
 minimumReleaseAgeExclude:

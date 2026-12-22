@@ -40,6 +40,16 @@
           "complexity": { "noStaticOnlyClass": "off" }
         }
       }
+    },
+    {
+      "includes": ["docs/examples/**"],
+      "formatter": { "lineWidth": 70 },
+      "javascript": { "parser": { "unsafeParameterDecoratorsEnabled": true } },
+      "linter": {
+        "rules": {
+          "style": { "noRestrictedImports": "off", "useImportType": "off" }
+        }
+      }
     }
   ],
   "assist": { "actions": { "source": { "organizeImports": "on" } } }

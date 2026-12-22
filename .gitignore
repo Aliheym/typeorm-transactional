@@ -8,4 +8,4 @@ coverage
 dist
 compiled
 *.tgz
-docs
+docs/.vitepress/cache
