@@ -473,6 +473,31 @@ describe('beforeCommit with noRollbackFor and onHookError', () => {
     },
   );
 
+  scenario(
+    'H35',
+    'rejectOnHookError rejects after the hooks have run, and the data stays committed',
+    added('§7'),
+    async () => {
+      const failure = new Abort();
+      const { events, record } = createRecorder();
+
+      const outcome = runInTransaction(
+        async () => {
+          await ledger.write('a');
+          afterCommit(() => {
+            throw failure;
+          });
+          afterCommit(record('second hook'));
+        },
+        { rejectOnHookError: true },
+      );
+
+      await expect(outcome).rejects.toMatchObject({ errors: [failure] });
+      expect(events).toEqual(['second hook']);
+      expect(await ledger.committedLabels()).toEqual(['a']);
+    },
+  );
+
   scenario('H31', 'an onHookError that throws does not reject the call', added('§7'), async () => {
     const outcome = await runInTransaction(
       async () => {

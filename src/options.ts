@@ -37,6 +37,8 @@ export interface RetryOptions {
 export interface TransactionDefaults {
   isolationLevel?: IsolationLevel;
   onHookError?: (error: unknown) => void;
+  /** Rejects a call that committed when an awaited hook fails after the commit. */
+  rejectOnHookError?: boolean;
   noRollbackFor?: NoRollbackFor;
   readOnly?: boolean;
   replica?: boolean;

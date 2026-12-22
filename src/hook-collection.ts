@@ -2,6 +2,11 @@ export type Completion = { status: 'committed' } | { status: 'rolledBack'; error
 
 export type HookErrorHandler = (error: unknown) => void;
 
+export interface HookErrorHandlers {
+  readonly awaited: HookErrorHandler;
+  readonly background: HookErrorHandler;
+}
+
 export type AfterPhase = 'commit' | 'rollback' | 'completion';
 
 interface AfterHook {
@@ -24,13 +29,17 @@ const runInBackground = (hook: AfterHook, completion: Completion, onError: HookE
     .catch(onError);
 };
 
-const runAfterHook = async (hook: AfterHook, completion: Completion, onError: HookErrorHandler) => {
-  if (hook.background) return runInBackground(hook, completion, onError);
+const runAfterHook = async (
+  hook: AfterHook,
+  completion: Completion,
+  onError: HookErrorHandlers,
+) => {
+  if (hook.background) return runInBackground(hook, completion, onError.background);
 
   try {
     await hook.run(completion);
   } catch (error) {
-    onError(error);
+    onError.awaited(error);
   }
 };
 
@@ -73,7 +82,7 @@ export class HookCollection {
     }
   }
 
-  async runAfter(completion: Completion, onError: HookErrorHandler) {
+  async runAfter(completion: Completion, onError: HookErrorHandlers) {
     for (const { hooks, completion: settledCompletion } of this.settled) {
       await hooks.runAfter(settledCompletion, onError);
     }
@@ -82,7 +91,7 @@ export class HookCollection {
     await this.runPhase('completion', completion, onError);
   }
 
-  private async runPhase(phase: AfterPhase, completion: Completion, onError: HookErrorHandler) {
+  private async runPhase(phase: AfterPhase, completion: Completion, onError: HookErrorHandlers) {
     for (const hook of this.afterHooks) {
       if (hook.phase === phase) await runAfterHook(hook, completion, onError);
     }

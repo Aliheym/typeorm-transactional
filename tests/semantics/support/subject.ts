@@ -25,6 +25,7 @@ export interface TransactionOptions {
   readOnly?: boolean;
   noRollbackFor?: (abstract new (...args: never[]) => Error)[] | ((error: unknown) => boolean);
   onHookError?: (error: unknown) => void;
+  rejectOnHookError?: boolean;
   retry?: number | RetryOptions;
 }
 

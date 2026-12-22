@@ -9,10 +9,15 @@ const strength: Record<IsolationLevel, number> = {
   serializable: 3,
 };
 
+interface JoiningCall {
+  callName?: string;
+  tolerate?: () => void;
+}
+
 export const assertJoinableIsolation = (
   requested: IsolationLevel | undefined,
   transaction: Transaction,
-  tolerate?: () => void,
+  { callName, tolerate }: JoiningCall = {},
 ) => {
   const active = transaction.isolationLevel;
   if (!requested || !active) return;
@@ -22,5 +27,5 @@ export const assertJoinableIsolation = (
 
   if (tolerate) return tolerate();
 
-  throw new IsolationLevelMismatchError(requested, active);
+  throw new IsolationLevelMismatchError(requested, active, callName);
 };

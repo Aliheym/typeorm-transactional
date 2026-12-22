@@ -125,20 +125,27 @@ export class StreamLeftOpenError extends TransactionalError {
   }
 }
 
+const describeCall = (callName: string | undefined) =>
+  callName ? `the transactional call ${callName}()` : 'a transactional call';
+
 const unexpectedRollbackMessages = {
-  failedCall:
-    "The transaction was rolled back because a transactional call inside it failed and its error was caught. To carry on after an inner failure, give the inner call propagation 'nested', list the error in noRollbackFor, or mark a read-only inner call with readOnly: true.",
-  failedStatement:
+  failedCall: (callName) =>
+    `The transaction was rolled back because ${describeCall(callName)} inside it failed and its error was caught. To carry on after an inner failure, give the inner call propagation 'nested', list the error in noRollbackFor, or mark a read-only inner call with readOnly: true.`,
+  failedStatement: () =>
     "The transaction was rolled back because a statement inside it failed and its error was caught: the database had already aborted the transaction, so it could not commit. To carry on after a failed statement, run it in a call with propagation 'nested'.",
-  endedByDatabase:
-    'The database rolled back the whole transaction when a statement inside it failed, as MySQL does on a deadlock, and the error was caught. Nothing the transaction wrote was saved, and no later query may run in it. Retry the whole transaction instead.',
-};
+  endedByDatabase: () =>
+    'The database rolled back the whole transaction when a statement inside it failed, as MySQL does on a deadlock, and the error was caught. Nothing the transaction wrote was saved, and no later query may run in it. Retry the whole transaction instead, for example with the retry option.',
+} satisfies Record<string, (callName: string | undefined) => string>;
 
 export class UnexpectedRollbackError extends TransactionalError {
   readonly code = 'TRANSACTIONAL_UNEXPECTED_ROLLBACK';
 
-  constructor(cause: unknown, failed: keyof typeof unexpectedRollbackMessages = 'failedCall') {
-    super(unexpectedRollbackMessages[failed], { cause });
+  constructor(
+    cause: unknown,
+    failed: keyof typeof unexpectedRollbackMessages = 'failedCall',
+    readonly failedCall?: string,
+  ) {
+    super(unexpectedRollbackMessages[failed](failedCall), { cause });
   }
 }
 
@@ -172,12 +179,23 @@ export class TransactionRequiredError extends TransactionalError {
   }
 }
 
+export class HooksFailedError extends TransactionalError {
+  readonly code = 'TRANSACTIONAL_HOOKS_FAILED';
+
+  constructor(readonly errors: readonly unknown[]) {
+    super(
+      `The transaction was committed, but ${errors.length} hook(s) failed after it; see the errors field. Running the whole call again would repeat its writes. To resolve instead, turn rejectOnHookError off and handle these errors in onHookError.`,
+      { cause: errors[0] },
+    );
+  }
+}
+
 export class NoScopeError extends TransactionalError {
   readonly code = 'TRANSACTIONAL_NO_SCOPE';
 
   constructor() {
     super(
-      'This hook was registered outside any transactional call, so it would never run. Register it inside runInTransaction() or a @Transactional() method.',
+      "This hook was registered outside any transactional call, so it would never run. Register it inside runInTransaction() or a @Transactional() method, or pass { withoutTransaction: 'run' } to afterCommit() to run it at once.",
     );
   }
 }
@@ -218,9 +236,11 @@ export class IsolationLevelMismatchError extends TransactionalError {
   constructor(
     readonly requested: string,
     readonly active: string,
+    readonly callName?: string,
   ) {
+    const caller = callName ? `${callName}()` : 'This call';
     super(
-      `This call asks for ${requested} isolation but joins a transaction running at ${active}, and a running transaction cannot change its isolation level. Set ${requested} where the transaction starts, or use propagation 'requiresNew'.`,
+      `${caller} asks for ${requested} isolation but joins a transaction running at ${active}, and a running transaction cannot change its isolation level. Set ${requested} where the transaction starts, or use propagation 'requiresNew'.`,
     );
   }
 }
@@ -252,6 +272,7 @@ export type AnyTransactionalError =
   | RollbackRequestedError
   | AmbiguousDataSourceError
   | TransactionRequiredError
+  | HooksFailedError
   | NoScopeError
   | TransactionNotAllowedError
   | ParallelSavepointError

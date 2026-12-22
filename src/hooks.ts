@@ -1,10 +1,17 @@
+import { hookErrorHandlerOf } from './after-hooks';
 import { currentScope } from './context';
 import { NoScopeError } from './errors';
 import type { AfterPhase, Completion } from './hook-collection';
 import { innermostHooks } from './scope';
+import { settingsForCall } from './transaction';
 
 export interface AfterHookOptions {
   background?: boolean;
+}
+
+export interface AfterCommitOptions extends AfterHookOptions {
+  /** Outside any transactional call, runs the hook at once instead of throwing. */
+  withoutTransaction?: 'run';
 }
 
 const hooksOfCurrentScope = () => {
@@ -32,7 +39,22 @@ export const errorOf = (completion: Completion) => {
   return undefined;
 };
 
-export const afterCommit = (hook: () => unknown, options: AfterHookOptions = {}): void => {
+const runNow = async (hook: () => unknown) => {
+  try {
+    await hook();
+  } catch (error) {
+    const reportError = hookErrorHandlerOf(settingsForCall({}, undefined));
+    reportError(error);
+  }
+};
+
+export const afterCommit = (hook: () => unknown, options: AfterCommitOptions = {}): void => {
+  const mayRunNow = options.withoutTransaction === 'run';
+  if (mayRunNow && !innermostHooks(currentScope())) {
+    void runNow(hook);
+    return;
+  }
+
   addAfterHook('commit', () => hook(), options);
 };
 

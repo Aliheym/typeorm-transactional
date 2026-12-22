@@ -1,5 +1,5 @@
 import type { DataSourceReference, TransactionOptions } from './options';
-import { runInTransaction } from './run-in-transaction';
+import { runNamed } from './run-in-transaction';
 import { assertValidOptions } from './validate-options';
 import {
   type AnyMethod,
@@ -236,7 +236,7 @@ export function Transactional(
   assertValidOptions(options);
 
   const { exclude = [], ...methodOptions } = options;
-  const runCall: RunCall = (work) => runInTransaction(work, methodOptions);
+  const runCall: RunCall = (work, callName) => runNamed(work, methodOptions, callName);
   const onMember = (member: Member) => wrapDecorated(member, runCall);
   const onClass = (prototype: object) => wrapOwnMethods(prototype, runCall, exclude);
 

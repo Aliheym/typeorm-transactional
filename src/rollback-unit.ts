@@ -4,6 +4,7 @@ import type { Transaction } from './transaction';
 
 export interface RollbackOnly {
   cause: unknown;
+  failedCall?: string;
   requestedByOwner?: boolean;
 }
 
@@ -12,7 +13,7 @@ export interface RollbackUnit {
   readonly hooks: HookCollection;
   readonly rollbackOnly: RollbackOnly | undefined;
   readonly isFinished: boolean;
-  markRollbackOnly(cause: unknown): void;
+  markRollbackOnly(cause: unknown, failedCall?: string): void;
   requestRollback(): void;
 }
 
@@ -23,8 +24,9 @@ export const requestRollback = (unit: { rollbackOnly: RollbackOnly | undefined }
 export const markRollbackOnly = (
   unit: { rollbackOnly: RollbackOnly | undefined },
   cause: unknown,
+  failedCall?: string,
 ) => {
-  unit.rollbackOnly ??= { cause };
+  unit.rollbackOnly ??= { cause, failedCall };
 };
 
 const isExemptBy = (noRollbackFor: NoRollbackFor, error: unknown) => {

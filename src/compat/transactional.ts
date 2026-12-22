@@ -65,14 +65,23 @@ const restoreLegacyName = (error: unknown) => {
   if (existedIn0x) error.name = 'TransactionalError';
 };
 
-const runCall = async <T>(work: Work<T>, options: WrapInTransactionOptions = {}) => {
+const runCall = async <T>(
+  work: Work<T>,
+  options: WrapInTransactionOptions = {},
+  callName = work.name,
+) => {
   const coreOptions: TransactionOptions = {
     ...toCoreOptions(options),
     dataSource: dataSourceFor(options),
   };
 
   try {
-    return await runTolerating(legacyTolerances(), () => runInsideCallContext(work), coreOptions);
+    return await runTolerating(
+      legacyTolerances(),
+      () => runInsideCallContext(work),
+      coreOptions,
+      callName,
+    );
   } catch (error) {
     restoreLegacyName(error);
 
@@ -81,12 +90,12 @@ const runCall = async <T>(work: Work<T>, options: WrapInTransactionOptions = {})
 };
 
 export const Transactional = (options?: WrapInTransactionOptions): MethodDecorator =>
-  methodDecorator((work) => runCall(work, options));
+  methodDecorator((work, callName) => runCall(work, options, callName));
 
 export const wrapInTransaction = <Fn extends AnyMethod>(
   fn: Fn,
   options?: WrapInTransactionOptions,
-): Fn => wrapMethod(fn, (work) => runCall(work, options));
+): Fn => wrapMethod(fn, (work, callName) => runCall(work, options, callName));
 
 export const runInTransaction = <Fn extends () => unknown>(
   fn: Fn,
