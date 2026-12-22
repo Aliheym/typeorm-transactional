@@ -23,7 +23,7 @@ import {
 import { delayBeforeRetry } from './retry';
 import { type RollbackUnit, rollsBackOn } from './rollback-unit';
 import { SavepointLayer } from './savepoint-layer';
-import { liveUnitOn, type Scope } from './scope';
+import { detachFromFinishedScopes, liveUnitOn, type Scope } from './scope';
 import { holdForFlush } from './testing-mode';
 import type { Tolerances } from './tolerances';
 import { type Outcome, settingsForCall, Transaction } from './transaction';
@@ -182,6 +182,8 @@ const runSuspended = async <T>({ fn, options, outer, dataSource }: Call<T>) => {
 
   const result = await settle(async () => runInScope(scope, fn));
   const ending = await runBeforeCommitHooks(result, !result.failed, scope, hooks);
+
+  detachFromFinishedScopes(scope);
 
   const settingsOf = () => settingsForCall(options, dataSource);
   await runOrHoldAfterHooks(hooks, { ending, completion: completionOf(ending) }, settingsOf);
@@ -350,10 +352,12 @@ const runInOwnTransaction = async <T>(call: Call<T>): Promise<T> => {
   for (let attempt = 1; ; attempt += 1) {
     const { transaction, scope, result } = await runInNewTransaction(call);
     const ended = await endAfterBeforeCommitHooks(call, scope, transaction, result);
+    detachFromFinishedScopes(scope);
 
     const delay = delayBeforeNextAttempt(attempt, transaction, ended);
     if (delay === undefined) return runAfterHooksOf(transaction, ended);
 
+    transaction.hooks.discard();
     publishRetry({
       transaction: transaction.details,
       failedAttempt: attempt,

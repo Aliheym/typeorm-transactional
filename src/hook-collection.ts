@@ -65,9 +65,9 @@ export class HookCollection {
   adopt(child: HookCollection) {
     if (child.isEmpty) return;
 
-    this.settled.push(...child.settled);
-    this.beforeCommitHooks.push(...child.beforeCommitHooks);
-    this.afterHooks.push(...child.afterHooks);
+    this.settled.push(...child.settled.splice(0));
+    this.beforeCommitHooks.push(...child.beforeCommitHooks.splice(0));
+    this.afterHooks.push(...child.afterHooks.splice(0));
   }
 
   keepSettled(child: HookCollection, completion: Completion) {
@@ -89,6 +89,17 @@ export class HookCollection {
 
     await this.runPhase(outcomePhaseOf(completion), completion, onError);
     await this.runPhase('completion', completion, onError);
+
+    this.discard();
+  }
+
+  // Work that outlives the call, such as a pooled connection, can keep this collection in memory.
+  discard() {
+    for (const { hooks } of this.settled) hooks.discard();
+
+    this.settled.length = 0;
+    this.beforeCommitHooks.length = 0;
+    this.afterHooks.length = 0;
   }
 
   private async runPhase(phase: AfterPhase, completion: Completion, onError: HookErrorHandlers) {
