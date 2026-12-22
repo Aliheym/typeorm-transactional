@@ -108,6 +108,59 @@ describe('getTransactionalContext()', () => {
     expect(context.active).toBe(false);
   });
 
+  it('shows an inner call a value the outer call sets while the inner call is running', async () => {
+    registerDefault();
+    const context = getTransactionalContext();
+
+    const seenByInnerCall = await runInTransaction(async () => {
+      const inner = runInTransaction(async () => {
+        await nextMacrotask();
+
+        return context.get('tenant');
+      });
+      context.set('tenant', 'acme');
+
+      return inner;
+    });
+
+    expect(seenByInnerCall).toBe('acme');
+  });
+
+  it('keeps the values of the call that started it for work that outlives its own call', async () => {
+    registerDefault();
+    const context = getTransactionalContext();
+    let lateWork: Promise<unknown> = Promise.resolve();
+
+    await runInTransaction(async () => {
+      context.set('tenant', 'acme');
+      await runInTransaction(async () => {
+        lateWork = nextMacrotask().then(() => context.get('tenant'));
+      });
+    });
+
+    expect(await lateWork).toBe('acme');
+  });
+
+  it('keeps a value set by an inner call away from the outer call', async () => {
+    registerDefault();
+    const context = getTransactionalContext();
+
+    const seenByOuterCall = await runInTransaction(async () => {
+      context.set('tenant', 'acme');
+      await runInTransaction(async () => context.set('tenant', 'globex'));
+
+      return context.get('tenant');
+    });
+
+    expect(seenByOuterCall).toBe('acme');
+  });
+
+  it('returns from run() exactly what the callback returned', () => {
+    const work = Promise.resolve('done');
+
+    expect(getTransactionalContext().run(() => work)).toBe(work);
+  });
+
   it('refuses to set a value outside a call, where it would be lost', () => {
     const context = getTransactionalContext();
 
