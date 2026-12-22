@@ -329,8 +329,19 @@ export class TransactionConnection {
 
   private async abandon() {
     await this.rollbackEverything().catch(ignore);
+    await this.rollbackUncountedTransaction().catch(ignore);
 
     await this.release();
+  }
+
+  // TypeORM counts a transaction only once its isolation level is set: a refused level leaves one open.
+  // On a query runner that others share, a transaction it doesn't count may be theirs.
+  private async rollbackUncountedTransaction() {
+    if (this.dialect.sharesOneQueryRunner) return;
+
+    const { runner } = this;
+    const isOpenButUncounted = runner.isTransactionActive && transactionDepthOf(runner) === 0;
+    if (isOpenButUncounted) await runner.rollbackTransaction();
   }
 
   async end(outcome: Outcome) {

@@ -1,5 +1,6 @@
 import { describe, expect } from 'vitest';
 
+import { database } from './support/database';
 import { added, change, same, scenario } from './support/intent';
 import {
   failNextTransactionRollback,
@@ -571,6 +572,42 @@ describe('ways of reaching the database inside a transaction', () => {
 
       expect(await ledger.isCommitted('outside')).toBe(true);
     },
+  );
+
+  scenario(
+    'A64',
+    'a BEGIN whose isolation level the database refuses leaves no transaction open on the connection',
+    added('§5'),
+    async () => {
+      database.refuseNextIsolationLevel();
+      const refused = runInTransaction(() => ledger.write('a'), { isolationLevel: 'serializable' });
+      await expectTransactionalError(refused, 'TransactionBeginError');
+
+      await ledger.write('outside');
+
+      expect(await ledger.committedLabels()).toEqual(['outside']);
+    },
+    { onlyOn: 'abortsTransactionOnStatementError' },
+  );
+
+  scenario(
+    'A65',
+    'a BEGIN that fails on the one SQLite connection leaves a transaction opened with raw SQL alone',
+    added('§5'),
+    async () => {
+      await ledger.dataSource.query('BEGIN');
+      await ledger.dataSource.query("INSERT INTO ledger (label) VALUES ('raw')");
+
+      await expectTransactionalError(
+        runInTransaction(() => ledger.write('a')),
+        'TransactionBeginError',
+      );
+      await ledger.dataSource.query('COMMIT');
+      await runInTransaction(() => ledger.write('next'));
+
+      expect(await ledger.committedLabels()).toEqual(['next', 'raw']);
+    },
+    { notOn: 'connectionPool' },
   );
 
   scenario(

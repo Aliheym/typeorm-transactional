@@ -55,6 +55,7 @@ export const sqliteDatabase = (driver: SqliteDriver): TestDatabase => ({
   failWithError: (query) => query('SELECT missing_column FROM ledger'),
   connectionId: async () => 0,
   killConnection: async () => undefined,
+  refuseNextIsolationLevel: () => undefined,
   limitLockWait: async () => undefined,
   currentDatabaseName: async () => undefined,
   errors: {

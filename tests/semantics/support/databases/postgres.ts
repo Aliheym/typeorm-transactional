@@ -28,6 +28,23 @@ const isolationLevels: Record<string, IsolationLevel> = {
   serializable: 'serializable',
 };
 
+const setsIsolationLevel = (sql: unknown) =>
+  typeof sql === 'string' && sql.startsWith('SET TRANSACTION ISOLATION LEVEL');
+
+const refuseNextIsolationLevel = () => {
+  const query = Client.prototype.query;
+
+  const refuseIsolationLevel = function (this: Client, ...args: unknown[]) {
+    if (!setsIsolationLevel(args[0])) return Reflect.apply(query, this, args);
+
+    Client.prototype.query = query;
+
+    return Reflect.apply(query, this, ['SET TRANSACTION ISOLATION LEVEL refused']);
+  };
+
+  Client.prototype.query = refuseIsolationLevel as typeof query;
+};
+
 const traits = new Set<DatabaseTrait>([
   'abortsTransactionOnStatementError',
   'connectionPool',
@@ -83,6 +100,7 @@ export const postgres: TestDatabase = {
     return Number(row?.id);
   },
   killConnection: (query, id) => query(`SELECT pg_terminate_backend(${id})`),
+  refuseNextIsolationLevel,
   limitLockWait: (query) => query("SET LOCAL lock_timeout = '300ms'"),
   currentDatabaseName: async (query) => {
     const [row] = (await query('SELECT current_database() AS name')) as { name: string }[];
