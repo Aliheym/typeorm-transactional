@@ -3,6 +3,7 @@ import type { DataSource, QueryRunner, ReplicationMode } from 'typeorm';
 import { TransactionConnection } from './connection';
 import { dialectOf } from './dialect';
 import { endEach } from './end-each';
+import { causeChainOf } from './error-causes';
 import { CrossDatabaseError, TransactionAlreadyFinishedError } from './errors';
 import { HookCollection } from './hook-collection';
 import type { IsolationLevel, TransactionDefaults, TransactionOptions } from './options';
@@ -67,8 +68,8 @@ export class Transaction implements RollbackUnit {
     return this;
   }
 
-  get hasBegun() {
-    return [...this.connections.values()].some((connection) => connection.hasBegun);
+  get isUsed() {
+    return [...this.connections.values()].some((connection) => connection.isUsed);
   }
 
   get settings(): TransactionDefaults {
@@ -77,10 +78,15 @@ export class Transaction implements RollbackUnit {
 
   get isolationLevel(): IsolationLevel | undefined {
     const { dataSource } = this;
-    const explicitLevel = this.settings.isolationLevel;
-    if (explicitLevel || !dataSource) return explicitLevel;
+    if (!dataSource) return this.ownSettings.isolationLevel;
 
-    return dialectOf(dataSource).defaultIsolationLevel;
+    return this.isolationLevelOn(dataSource);
+  }
+
+  isolationLevelOn(dataSource: DataSource): IsolationLevel | undefined {
+    const explicitLevel = this.settingsFor(dataSource).isolationLevel;
+
+    return explicitLevel ?? dialectOf(dataSource).defaultIsolationLevel;
   }
 
   owns(queryRunner: QueryRunner) {
@@ -91,12 +97,15 @@ export class Transaction implements RollbackUnit {
     return false;
   }
 
-  get lostToConflict() {
-    return [...this.connections.values()].some((connection) => connection.lostToConflict);
-  }
-
   get mayHaveCommitted() {
     return [...this.connections.values()].some((connection) => connection.mayHaveCommitted);
+  }
+
+  lostToConflictWith(error: unknown) {
+    const causes = causeChainOf(error);
+    const connections = [...this.connections.values()];
+
+    return connections.some((connection) => connection.lostToConflictWith(causes));
   }
 
   get details() {
@@ -126,12 +135,17 @@ export class Transaction implements RollbackUnit {
   }
 
   queryRunnerFor(dataSource: DataSource, createQueryRunner: CreateQueryRunner): QueryRunner {
+    return this.connectionTo(dataSource, createQueryRunner).createQueryRunner();
+  }
+
+  exposedQueryRunnerFor(dataSource: DataSource, createQueryRunner: CreateQueryRunner) {
+    return this.connectionTo(dataSource, createQueryRunner).exposedQueryRunner;
+  }
+
+  private connectionTo(dataSource: DataSource, createQueryRunner: CreateQueryRunner) {
     this.assertNotFinished();
 
-    const connection =
-      this.connections.get(dataSource) ?? this.connect(dataSource, createQueryRunner);
-
-    return connection.createQueryRunner();
+    return this.connections.get(dataSource) ?? this.connect(dataSource, createQueryRunner);
   }
 
   private connect(dataSource: DataSource, createQueryRunner: CreateQueryRunner) {

@@ -25,6 +25,9 @@ const inheritedMethodNames = (instance: object) => {
   return names;
 };
 
+export const runnerBoundTo = (manager: EntityManager): QueryRunner | undefined =>
+  Object.getOwnPropertyDescriptor(manager, 'queryRunner')?.value;
+
 /**
  * TypeORM stores `manager.queryRunner` in the repositories, query builders and lazy relations it
  * creates, and they outlive the transaction. So its own methods must not see the runner.

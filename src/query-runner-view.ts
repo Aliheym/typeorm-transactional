@@ -5,6 +5,8 @@ import type { TypeormIsolationLevel } from './dialect';
 import { TransactionOwnershipError } from './errors';
 import type { Savepoint } from './savepoint-stack';
 
+const releaseNothing = async () => {};
+
 export class QueryRunnerView {
   readonly proxy: QueryRunner;
   private readonly openedSavepoints: Savepoint[] = [];
@@ -23,9 +25,12 @@ export class QueryRunnerView {
         this.openSavepoint(isolationLevel),
       commitTransaction: () => this.commitSavepoint(),
       rollbackTransaction: () => this.rollbackSavepoint(),
-      release: async () => {},
+      release: releaseNothing,
       connect: () => runner.connect(),
     };
+
+    const isDisposable = Symbol.asyncDispose in runner;
+    if (isDisposable) overrides[Symbol.asyncDispose] = releaseNothing;
 
     this.proxy = new Proxy(runner, {
       get: (target, property, receiver) => {

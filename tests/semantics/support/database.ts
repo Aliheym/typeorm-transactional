@@ -37,8 +37,10 @@ export interface TestDatabase {
   currentIsolation(query: Query): Promise<IsolationLevel>;
   currentDatabaseName(query: Query): Promise<string | undefined>;
   failWithError(query: Query): Promise<unknown>;
+  failWithSnapshotConflict(query: Query): Promise<unknown>;
   connectionId(query: Query): Promise<number>;
   killConnection(query: Query, id: number): Promise<unknown>;
+  refuseNextIsolationLevel(): void;
   limitLockWait(query: Query): Promise<unknown>;
   errors: {
     isAbortedTransaction(error: unknown): boolean;

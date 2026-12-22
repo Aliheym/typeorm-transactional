@@ -80,8 +80,44 @@ const assertValidRetry = (options: TransactionDefaults) => {
   );
 };
 
+type Names<Options> = Record<keyof Options, true>;
+
+const defaultNames: Names<TransactionDefaults> = {
+  isolationLevel: true,
+  onHookError: true,
+  rejectOnHookError: true,
+  noRollbackFor: true,
+  readOnly: true,
+  replica: true,
+  retry: true,
+};
+
+const optionNames: Names<TransactionOptions> = {
+  ...defaultNames,
+  propagation: true,
+  dataSource: true,
+};
+
+const assertKnownNames = (options: object, known: Record<string, true>) => {
+  const unknownName = Object.keys(options).find((name) => !Object.hasOwn(known, name));
+  if (unknownName === undefined) return;
+
+  const fix = `Use one of ${quotedList(Object.keys(known))}.`;
+  throw new InvalidOptionError('option name', unknownName, fix);
+};
+
+const assertValidDefaultValues = (defaults: TransactionDefaults) => {
+  assertOneOf('isolationLevel', IsolationLevel, 'IsolationLevel', defaults.isolationLevel);
+  assertValidRetry(defaults);
+};
+
+export const assertValidDefaults = (defaults: TransactionDefaults) => {
+  assertKnownNames(defaults, defaultNames);
+  assertValidDefaultValues(defaults);
+};
+
 export const assertValidOptions = (options: TransactionOptions) => {
+  assertKnownNames(options, optionNames);
   assertOneOf('propagation', Propagation, 'Propagation', options.propagation);
-  assertOneOf('isolationLevel', IsolationLevel, 'IsolationLevel', options.isolationLevel);
-  assertValidRetry(options);
+  assertValidDefaultValues(options);
 };
