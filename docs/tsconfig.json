@@ -5,7 +5,11 @@
     "emitDecoratorMetadata": true,
     "paths": {
       "typeorm-transactional": ["../src/index.ts"],
-      "typeorm-transactional/nest": ["../src/nest/index.ts"]
+      "typeorm-transactional/nest": ["../src/nest/index.ts"],
+      "typeorm-transactional/testing": ["../src/testing/index.ts"],
+      "express": ["../integration/express/node_modules/@types/express"],
+      "fastify": ["../integration/fastify/node_modules/fastify"],
+      "hono": ["../integration/hono/node_modules/hono"]
     }
   },
   "include": ["examples", ".vitepress/config.mts"]
