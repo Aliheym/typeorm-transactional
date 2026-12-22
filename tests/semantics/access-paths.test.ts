@@ -1,3 +1,4 @@
+import type { QueryRunner } from 'typeorm';
 import { describe, expect } from 'vitest';
 
 import { database } from './support/database';
@@ -20,6 +21,30 @@ import { byVersion, forVersion, subject } from './support/subject';
 const { runInTransaction } = subject;
 
 const { default: ledger, second } = useLedgers('default', 'second');
+
+type Dispose = (this: QueryRunner) => Promise<void>;
+
+const disposeAsAwaitUsingDoes = (queryRunner: QueryRunner) => {
+  const dispose: Dispose = Reflect.get(queryRunner, Symbol.asyncDispose) ?? queryRunner.release;
+
+  return dispose.call(queryRunner);
+};
+
+const withDisposedQueryRunner = async (use: (queryRunner: QueryRunner) => Promise<unknown>) => {
+  const queryRunner = ledger.dataSource.createQueryRunner();
+
+  try {
+    await use(queryRunner);
+  } finally {
+    await disposeAsAwaitUsingDoes(queryRunner);
+  }
+};
+
+const writeWithDisposedQueryRunner = (label: string) => {
+  const insert = `INSERT INTO ledger (label) VALUES ('${label}')`;
+
+  return withDisposedQueryRunner((queryRunner) => queryRunner.query(insert));
+};
 
 const joinsOnlyIn10 = () => byVersion({ '0.6': false, '1.0': true });
 
@@ -216,6 +241,61 @@ describe('ways of reaching the database inside a transaction', () => {
       expect(await ledger.committedLabels()).toEqual(['own connection']);
     },
     { onlyOn: 'connectionPool' },
+  );
+
+  scenario(
+    'A62',
+    'a QueryRunner declared with `await using` joins the transaction and leaves it open',
+    added('§5'),
+    async () => {
+      await runInTransaction(async () => {
+        await writeWithDisposedQueryRunner('disposed');
+        await ledger.write('after');
+      });
+
+      expect(await ledger.committedLabels()).toEqual(['after', 'disposed']);
+    },
+  );
+
+  scenario(
+    'A63',
+    'a QueryRunner declared with `await using` inside a NESTED call rolls back with the outer transaction',
+    added('§5'),
+    async () => {
+      await expectToAbort(async () => {
+        await ledger.write('outer');
+        await swallow(
+          runInTransaction(() => writeWithDisposedQueryRunner('nested'), { propagation: 'nested' }),
+        );
+        await ledger.write('after');
+      });
+
+      expect(await ledger.committedLabels()).toEqual([]);
+    },
+  );
+
+  scenario(
+    'A66',
+    'a failed statement reaches the caller unchanged when its `await using` QueryRunner holds a savepoint',
+    added('§5'),
+    async () => {
+      const failures: unknown[] = [];
+      const failInsideSavepoint = async (queryRunner: QueryRunner) => {
+        try {
+          await queryRunner.startTransaction();
+          await ledger.failWithDatabaseError();
+        } catch (error) {
+          failures.push(error);
+          throw error;
+        }
+      };
+      const failThenDispose = () => withDisposedQueryRunner(failInsideSavepoint);
+
+      const outcome = runInTransaction(failThenDispose).catch((error: unknown) => error);
+
+      expect(await outcome).toBe(failures[0]);
+      expect(failures).toHaveLength(1);
+    },
   );
 
   scenario(
