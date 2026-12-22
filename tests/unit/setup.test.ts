@@ -4,7 +4,9 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   DataSourceNameTakenError,
   disableTransactional,
+  type EnableTransactionalOptions,
   enableTransactional,
+  InvalidOptionError,
   runInTransaction,
   TransactionalNotEnabledError,
   TransactionBeginError,
@@ -16,6 +18,12 @@ import { disableTransactionalOnceDestroyed } from '../../src/setup';
 import { fakeDataSource } from './fake-data-source';
 
 describe('setup', () => {
+  it('rejects a default it does not know when enabling, instead of ignoring it', () => {
+    const misspelled = { isolation: 'serializable' } as EnableTransactionalOptions;
+
+    expect(() => enableTransactional(fakeDataSource(), misspelled)).toThrow(InvalidOptionError);
+  });
+
   it('rejects a transactional call before running it when no DataSource is enabled', async () => {
     let ran = false;
 

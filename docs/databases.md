@@ -39,6 +39,8 @@ After a failed query, Postgres refuses everything else in that transaction. If t
 
 After a deadlock, MySQL rolls back the whole transaction, even if you catch the error. Your call rejects with an `UnexpectedRollbackError`. Use [`retry`](./retry.md) to run it again.
 
+MariaDB does the same when a row changed since your transaction read it. That's its `Record has changed since last read` error, and the library treats it like a deadlock.
+
 If you started several queries in parallel, there's one gap: a query that was already waiting when the deadlock happened may still be saved. Use `await` on queries that change data one by one, and this can't happen.
 
 Some statements, such as `CREATE TABLE`, commit the transaction in MySQL right away. No library can roll them back, so keep them out of transactions.

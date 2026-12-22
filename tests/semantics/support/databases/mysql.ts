@@ -28,6 +28,9 @@ const isolationLevels: Record<string, IsolationLevel> = {
   SERIALIZABLE: 'serializable',
 };
 
+const raiseTheErrorOfAMariadbSnapshotConflict =
+  "SIGNAL SQLSTATE 'HY000' SET MYSQL_ERRNO = 1020, MESSAGE_TEXT = 'Record has changed since last read in table ''ledger'''";
+
 const traits = new Set<DatabaseTrait>([
   'connectionPool',
   'queryStreams',
@@ -78,11 +81,13 @@ export const mysql: TestDatabase = {
     return level;
   },
   failWithError: (query) => query('SELECT missing_column FROM ledger'),
+  failWithSnapshotConflict: (query) => query(raiseTheErrorOfAMariadbSnapshotConflict),
   connectionId: async (query) => {
     const [row] = (await query('SELECT CONNECTION_ID() AS id')) as { id: number | string }[];
     return Number(row?.id);
   },
   killConnection: (query, id) => query(`KILL ${id}`),
+  refuseNextIsolationLevel: () => undefined,
   limitLockWait: (query) => query('SET SESSION innodb_lock_wait_timeout = 1'),
   currentDatabaseName: async (query) => {
     const [row] = (await query('SELECT DATABASE() AS name')) as { name: string }[];

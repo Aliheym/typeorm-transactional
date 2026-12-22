@@ -4,7 +4,7 @@ import { UnsupportedDataSourceError } from './errors';
 import type { EnableTransactionalOptions } from './options';
 import { assertNameFree, register, registrationOf, unregister } from './registry';
 import { installSeam, replaceOwnProperty } from './seam';
-import { assertValidOptions } from './validate-options';
+import { assertValidDefaults } from './validate-options';
 
 const defaultName = 'default';
 
@@ -19,7 +19,7 @@ export const enableTransactional = (
 ): void => {
   assertSupported(dataSource);
   assertNameFree(name, dataSource);
-  assertValidOptions(defaults);
+  assertValidDefaults(defaults);
 
   const uninstallSeam = registrationOf(dataSource)?.uninstallSeam ?? installSeam(dataSource);
 

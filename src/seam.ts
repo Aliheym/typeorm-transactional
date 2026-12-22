@@ -5,7 +5,13 @@ import { fromTypeormIsolationLevel, type TypeormIsolationLevel } from './dialect
 import { CrossDatabaseError } from './errors';
 import { describeDataSource, enlistsImplicitly } from './registry';
 import { runInTransaction } from './run-in-transaction';
-import { findTransaction, savepointLayersFor, type TransactionLookup } from './scope';
+import {
+  findTransaction,
+  runJoinChecks,
+  type Scope,
+  savepointLayersFor,
+  type TransactionLookup,
+} from './scope';
 import type { CreateQueryRunner } from './transaction';
 
 type ManagerWork = (manager: EntityManager) => unknown;
@@ -32,8 +38,7 @@ export const replaceOwnProperty = <T extends object>(
   };
 };
 
-const lookUpTransaction = (dataSource: DataSource): TransactionLookup => {
-  const scope = currentScope();
+const lookUpTransaction = (dataSource: DataSource, scope: Scope | undefined): TransactionLookup => {
   const acceptUnclaimed = enlistsImplicitly(dataSource);
   const lookup = findTransaction(scope, dataSource, acceptUnclaimed);
 
@@ -79,7 +84,7 @@ const transactionNestedInsideScopes = (dataSource: DataSource) =>
     const work = isWorkFirst ? isolationOrWork : maybeWork;
     const isolation = isWorkFirst ? undefined : isolationOrWork;
 
-    const { transaction } = lookUpTransaction(dataSource);
+    const { transaction } = lookUpTransaction(dataSource, currentScope());
     const boundRunner = this.queryRunner;
     const isBoundElsewhere = boundRunner !== undefined && !transaction?.owns(boundRunner);
     const nestsInsideScope = transaction !== undefined && !isBoundElsewhere && work !== undefined;
@@ -92,8 +97,13 @@ const routeQueryRunners = (dataSource: DataSource) => {
   const createQueryRunner: CreateQueryRunner = dataSource.createQueryRunner.bind(dataSource);
 
   const routed = (mode?: Parameters<CreateQueryRunner>[0]): QueryRunner => {
-    const { transaction, claimedElsewhere } = lookUpTransaction(dataSource);
-    if (transaction) return transaction.queryRunnerFor(dataSource, createQueryRunner);
+    const scope = currentScope();
+    const { transaction, claimedElsewhere } = lookUpTransaction(dataSource, scope);
+    if (transaction) {
+      runJoinChecks(scope, transaction, dataSource);
+
+      return transaction.queryRunnerFor(dataSource, createQueryRunner);
+    }
 
     const crossesIntoClaimedTransaction =
       claimedElsewhere !== undefined && enlistsImplicitly(dataSource);

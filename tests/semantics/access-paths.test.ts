@@ -1,5 +1,7 @@
+import type { QueryRunner } from 'typeorm';
 import { describe, expect } from 'vitest';
 
+import { database } from './support/database';
 import { added, change, same, scenario } from './support/intent';
 import {
   failNextTransactionRollback,
@@ -20,11 +22,43 @@ const { runInTransaction } = subject;
 
 const { default: ledger, second } = useLedgers('default', 'second');
 
+type Dispose = (this: QueryRunner) => Promise<void>;
+
+const disposeAsAwaitUsingDoes = (queryRunner: QueryRunner) => {
+  const dispose: Dispose = Reflect.get(queryRunner, Symbol.asyncDispose) ?? queryRunner.release;
+
+  return dispose.call(queryRunner);
+};
+
+const withDisposedQueryRunner = async (use: (queryRunner: QueryRunner) => Promise<unknown>) => {
+  const queryRunner = ledger.dataSource.createQueryRunner();
+
+  try {
+    await use(queryRunner);
+  } finally {
+    await disposeAsAwaitUsingDoes(queryRunner);
+  }
+};
+
+const writeWithDisposedQueryRunner = (label: string) => {
+  const insert = `INSERT INTO ledger (label) VALUES ('${label}')`;
+
+  return withDisposedQueryRunner((queryRunner) => queryRunner.query(insert));
+};
+
 const joinsOnlyIn10 = () => byVersion({ '0.6': false, '1.0': true });
 
 const rolledBackWith = async (label: string, write: () => Promise<unknown>) => {
   await expectToAbort(write);
   return !(await ledger.isCommitted(label));
+};
+
+const readIsolation = () => ledger.currentIsolation();
+
+const expectIsolationMismatchIn = async (outcome: Promise<unknown>) => {
+  const error = await expectTransactionalError(outcome, 'IsolationLevelMismatchError');
+
+  expect(error).toMatchObject({ requested: 'serializable', callName: readIsolation.name });
 };
 
 describe('ways of reaching the database inside a transaction', () => {
@@ -210,6 +244,61 @@ describe('ways of reaching the database inside a transaction', () => {
   );
 
   scenario(
+    'A62',
+    'a QueryRunner declared with `await using` joins the transaction and leaves it open',
+    added('§5'),
+    async () => {
+      await runInTransaction(async () => {
+        await writeWithDisposedQueryRunner('disposed');
+        await ledger.write('after');
+      });
+
+      expect(await ledger.committedLabels()).toEqual(['after', 'disposed']);
+    },
+  );
+
+  scenario(
+    'A63',
+    'a QueryRunner declared with `await using` inside a NESTED call rolls back with the outer transaction',
+    added('§5'),
+    async () => {
+      await expectToAbort(async () => {
+        await ledger.write('outer');
+        await swallow(
+          runInTransaction(() => writeWithDisposedQueryRunner('nested'), { propagation: 'nested' }),
+        );
+        await ledger.write('after');
+      });
+
+      expect(await ledger.committedLabels()).toEqual([]);
+    },
+  );
+
+  scenario(
+    'A66',
+    'a failed statement reaches the caller unchanged when its `await using` QueryRunner holds a savepoint',
+    added('§5'),
+    async () => {
+      const failures: unknown[] = [];
+      const failInsideSavepoint = async (queryRunner: QueryRunner) => {
+        try {
+          await queryRunner.startTransaction();
+          await ledger.failWithDatabaseError();
+        } catch (error) {
+          failures.push(error);
+          throw error;
+        }
+      };
+      const failThenDispose = () => withDisposedQueryRunner(failInsideSavepoint);
+
+      const outcome = runInTransaction(failThenDispose).catch((error: unknown) => error);
+
+      expect(await outcome).toBe(failures[0]);
+      expect(failures).toHaveLength(1);
+    },
+  );
+
+  scenario(
     'A13',
     'the transaction touches a second registered DataSource after the default one',
     change(
@@ -320,6 +409,124 @@ describe('ways of reaching the database inside a transaction', () => {
       expect(await ledger.committedLabels()).toEqual([]);
       expect(await second.committedLabels()).toEqual(['a']);
     },
+  );
+
+  scenario(
+    'A68',
+    'with a second DataSource registered, REQUIRED joins a transaction with a stricter isolation level requested',
+    change(
+      '§6',
+      '0.6 silently keeps the outer level; 1.0 rejects with an isolation mismatch error',
+    ),
+    async () => {
+      const outcome = runInTransaction(async () => {
+        await ledger.write('outer');
+
+        return runInTransaction(readIsolation, { isolationLevel: 'serializable' });
+      });
+
+      await forVersion({
+        '0.6': () => expect(outcome).resolves.toBe(database.defaultIsolation),
+        '1.0': () => expectIsolationMismatchIn(outcome),
+      });
+      expect(await ledger.committedLabels()).toEqual(byVersion({ '0.6': ['outer'], '1.0': [] }));
+    },
+    { onlyOn: 'isolationStricterThanDefault' },
+  );
+
+  scenario(
+    'A69',
+    'with a second DataSource registered, the stricter level is also refused when the inner call runs the first query',
+    change(
+      '§6',
+      '0.6 silently keeps the outer level; 1.0 rejects with an isolation mismatch error',
+    ),
+    async () => {
+      const outcome = runInTransaction(() =>
+        runInTransaction(readIsolation, { isolationLevel: 'serializable' }),
+      );
+
+      await forVersion({
+        '0.6': () => expect(outcome).resolves.toBe(database.defaultIsolation),
+        '1.0': () => expectIsolationMismatchIn(outcome),
+      });
+    },
+    { onlyOn: 'isolationStricterThanDefault' },
+  );
+
+  scenario(
+    'A71',
+    'with a second DataSource registered, dataSource.transaction() with a stricter level is refused as the first query of a transaction',
+    added('§6'),
+    async () => {
+      const outcome = runInTransaction(() =>
+        ledger.dataSource.transaction('SERIALIZABLE', readIsolation),
+      );
+
+      await expectTransactionalError(outcome, 'IsolationLevelMismatchError');
+    },
+    { onlyOn: 'isolationStricterThanDefault' },
+  );
+
+  scenario(
+    'A72',
+    'with a second DataSource registered, MANDATORY with a stricter level is refused as the first query of a transaction',
+    added('§6'),
+    async () => {
+      const outcome = runInTransaction(() =>
+        runInTransaction(readIsolation, {
+          propagation: 'mandatory',
+          isolationLevel: 'serializable',
+        }),
+      );
+
+      await expectIsolationMismatchIn(outcome);
+    },
+    { onlyOn: 'isolationStricterThanDefault' },
+  );
+
+  scenario(
+    'A67',
+    'with a stricter level, REQUIRES_NEW is refused when its query joins the outer transaction on the other DataSource',
+    added('§6'),
+    async () => {
+      const readIsolationAfterOwnWrite = async () => {
+        await second.write('own');
+
+        return readIsolation();
+      };
+
+      const outcome = runInTransaction(async () => {
+        await ledger.write('outer');
+
+        return runInTransaction(readIsolationAfterOwnWrite, {
+          propagation: 'requiresNew',
+          isolationLevel: 'serializable',
+        });
+      });
+
+      await expectTransactionalError(outcome, 'IsolationLevelMismatchError');
+      expect(await second.committedLabels()).toEqual([]);
+    },
+    { onlyOn: 'isolationStricterThanDefault' },
+  );
+
+  scenario(
+    'A70',
+    'an inner call with a stricter level that only touches the second DataSource runs its own transaction at that level',
+    added('§6'),
+    async () => {
+      const isolation = await runInTransaction(async () => {
+        await ledger.write('outer');
+
+        return runInTransaction(() => second.currentIsolation(), {
+          isolationLevel: 'serializable',
+        });
+      });
+
+      expect(isolation).toBe('serializable');
+    },
+    { onlyOn: 'isolationStricterThanDefault' },
   );
 
   scenario(
@@ -571,6 +778,42 @@ describe('ways of reaching the database inside a transaction', () => {
 
       expect(await ledger.isCommitted('outside')).toBe(true);
     },
+  );
+
+  scenario(
+    'A64',
+    'a BEGIN whose isolation level the database refuses leaves no transaction open on the connection',
+    added('§5'),
+    async () => {
+      database.refuseNextIsolationLevel();
+      const refused = runInTransaction(() => ledger.write('a'), { isolationLevel: 'serializable' });
+      await expectTransactionalError(refused, 'TransactionBeginError');
+
+      await ledger.write('outside');
+
+      expect(await ledger.committedLabels()).toEqual(['outside']);
+    },
+    { onlyOn: 'abortsTransactionOnStatementError' },
+  );
+
+  scenario(
+    'A65',
+    'a BEGIN that fails on the one SQLite connection leaves a transaction opened with raw SQL alone',
+    added('§5'),
+    async () => {
+      await ledger.dataSource.query('BEGIN');
+      await ledger.dataSource.query("INSERT INTO ledger (label) VALUES ('raw')");
+
+      await expectTransactionalError(
+        runInTransaction(() => ledger.write('a')),
+        'TransactionBeginError',
+      );
+      await ledger.dataSource.query('COMMIT');
+      await runInTransaction(() => ledger.write('next'));
+
+      expect(await ledger.committedLabels()).toEqual(['next', 'raw']);
+    },
+    { notOn: 'connectionPool' },
   );
 
   scenario(

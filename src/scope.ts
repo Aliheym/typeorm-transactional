@@ -6,9 +6,12 @@ import type { RollbackUnit } from './rollback-unit';
 import type { SavepointLayer } from './savepoint-layer';
 import type { Transaction } from './transaction';
 
+export type JoinCheck = (transaction: Transaction, dataSource: DataSource) => void;
+
 interface ScopeBase {
   outer: Scope | undefined;
   readonly dataSource: DataSource | undefined;
+  readonly joinCheck?: JoinCheck;
 }
 
 export interface TransactionScope extends ScopeBase {
@@ -109,6 +112,20 @@ export const savepointLayersFor = (
   }
 
   return layers;
+};
+
+export const runJoinChecks = (
+  scope: Scope | undefined,
+  transaction: Transaction,
+  dataSource: DataSource,
+) => {
+  for (let current = scope; current; current = current.outer) {
+    if (!appliesTo(current, dataSource)) continue;
+
+    if (ownsTransaction(current, transaction)) return;
+
+    current.joinCheck?.(transaction, dataSource);
+  }
 };
 
 const isInsideOpenTransaction = (scope: Scope | undefined) => {

@@ -664,4 +664,19 @@ describe('the transaction loses a deadlock and the function catches the error', 
     },
     { onlyOn: 'rollsBackTransactionOnDeadlock' },
   );
+
+  scenario(
+    'O34',
+    'the same when the error says a row changed since it was read, as MariaDB reports a snapshot conflict',
+    added('§6'),
+    async () => {
+      const result = await writeOrderThenObserve(async () => {
+        await swallow(ledger.failWithSnapshotConflict());
+        return 'done';
+      });
+
+      expect(result).toEqual(rolledBackWithoutCommit);
+    },
+    { onlyOn: 'rollsBackTransactionOnDeadlock' },
+  );
 });

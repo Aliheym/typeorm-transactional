@@ -232,10 +232,9 @@ export function Transactional(
   first?: DataSourceReference | TransactionalOptions,
   second: Omit<TransactionalOptions, 'dataSource'> = {},
 ): TransactionalDecorator {
-  const options = optionsOf(first, second);
-  assertValidOptions(options);
+  const { exclude = [], ...methodOptions } = optionsOf(first, second);
+  assertValidOptions(methodOptions);
 
-  const { exclude = [], ...methodOptions } = options;
   const runCall: RunCall = (work, callName) => runNamed(work, methodOptions, callName);
   const onMember = (member: Member) => wrapDecorated(member, runCall);
   const onClass = (prototype: object) => wrapOwnMethods(prototype, runCall, exclude);
