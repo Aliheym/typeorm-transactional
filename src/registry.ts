@@ -77,8 +77,12 @@ export const assertNameFree = (name: string, dataSource: DataSource) => {
 
 const registeredNames = () => [...registrations.values()].map(({ name }) => name);
 
+export const latestDataSourceNamed = (name: string) => dataSourcesNamed(name).at(-1);
+
+export const hasSeveralDataSources = () => registrations.size > 1;
+
 const resolveName = (name: string) => {
-  const latest = dataSourcesNamed(name).at(-1);
+  const latest = latestDataSourceNamed(name);
   if (!latest) throw new UnknownDataSourceError(`named '${name}'`, registeredNames());
 
   assertNameFree(name, latest);

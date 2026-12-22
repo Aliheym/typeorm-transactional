@@ -5,7 +5,7 @@ import { fromTypeormIsolationLevel, type TypeormIsolationLevel } from './dialect
 import { CrossDatabaseError } from './errors';
 import { describeDataSource, enlistsImplicitly } from './registry';
 import { runInTransaction } from './run-in-transaction';
-import { findTransaction } from './scope';
+import { findTransaction, savepointLayersFor, type TransactionLookup } from './scope';
 import type { CreateQueryRunner } from './transaction';
 
 type ManagerWork = (manager: EntityManager) => unknown;
@@ -32,8 +32,22 @@ export const replaceOwnProperty = <T extends object>(
   };
 };
 
-const lookUpTransaction = (dataSource: DataSource) =>
-  findTransaction(currentScope(), dataSource, enlistsImplicitly(dataSource));
+const lookUpTransaction = (dataSource: DataSource): TransactionLookup => {
+  const scope = currentScope();
+  const acceptUnclaimed = enlistsImplicitly(dataSource);
+  const lookup = findTransaction(scope, dataSource, acceptUnclaimed);
+
+  const { transaction } = lookup;
+  const lateQuery = transaction?.tolerances.lateQuery;
+  if (!lateQuery) return lookup;
+
+  const [innermostLayer] = savepointLayersFor(scope, transaction, dataSource);
+  const isLate = (innermostLayer ?? transaction).isFinished;
+  if (!isLate) return lookup;
+
+  lateQuery();
+  return {};
+};
 
 const exemptsNothing = () => false;
 

@@ -13,7 +13,7 @@ import {
 import type { Subject } from '../subject';
 
 export const subject: Subject = {
-  version: '1.0',
+  name: '1.0',
   TransactionalError,
   enableTransactional: (dataSource, name, options) => {
     enableTransactional(dataSource, { name, ...options });

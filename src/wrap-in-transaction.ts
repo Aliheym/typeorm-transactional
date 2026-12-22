@@ -1,13 +1,15 @@
 import type { TransactionOptions } from './options';
-import { runInTransaction } from './run-in-transaction';
+import { runInTransaction, type Work } from './run-in-transaction';
 
 export type AnyMethod = (...args: never[]) => unknown;
 
 export type PromiseFunction = (...args: never[]) => PromiseLike<unknown>;
 
-export const wrapMethod = <F extends AnyMethod>(method: F, options: TransactionOptions): F => {
+export type RunCall = <T>(work: Work<T>) => Promise<T>;
+
+export const wrapMethod = <F extends AnyMethod>(method: F, runCall: RunCall): F => {
   const wrapped = function (this: unknown, ...args: unknown[]) {
-    return runInTransaction(() => Reflect.apply(method, this, args), options);
+    return runCall(() => Reflect.apply(method, this, args));
   };
   Object.defineProperty(wrapped, 'name', { value: method.name, configurable: true });
 
@@ -17,4 +19,4 @@ export const wrapMethod = <F extends AnyMethod>(method: F, options: TransactionO
 export const wrapInTransaction = <F extends PromiseFunction>(
   fn: F,
   options: TransactionOptions = {},
-): F => wrapMethod(fn, options);
+): F => wrapMethod(fn, (work) => runInTransaction(work, options));

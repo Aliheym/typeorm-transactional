@@ -12,12 +12,15 @@ const strength: Record<IsolationLevel, number> = {
 export const assertJoinableIsolation = (
   requested: IsolationLevel | undefined,
   transaction: Transaction,
+  tolerate?: () => void,
 ) => {
   const active = transaction.isolationLevel;
   if (!requested || !active) return;
 
   const activeIsWeaker = strength[active] < strength[requested];
   if (!activeIsWeaker) return;
+
+  if (tolerate) return tolerate();
 
   throw new IsolationLevelMismatchError(requested, active);
 };

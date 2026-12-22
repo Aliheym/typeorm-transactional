@@ -341,7 +341,10 @@ export class TransactionConnection {
     try {
       await this.runner.query('SELECT 1');
     } catch {
-      throw new UnexpectedRollbackError(failed.error, 'failedStatement');
+      const { silentRollback } = this.transaction.tolerances;
+      if (!silentRollback) throw new UnexpectedRollbackError(failed.error, 'failedStatement');
+
+      silentRollback();
     }
   }
 

@@ -10,6 +10,9 @@ Every case runs against a subject chosen with `TEST_SUBJECT`:
   built, `pendingCases` in that adapter lists the cases whose 1.0 behaviour doesn't exist yet.
   They run as expected failures, so a case that starts passing fails the run until it is taken
   off the list.
+- `compat`: `typeorm-transactional/compat`, the 0.x API on top of the rewrite, through the same
+  adapter as `0.6`. It must meet the 0.6 expectations, except in the cases marked
+  `compat: as 1.0`. `compat.test.ts` covers its legacy switches and runs for this subject only.
 
 Cases use the version-neutral `subject` from `support/subject.ts` (1.0 names and camelCase
 option values; the 0.6 adapter maps them). Each case name ends with its intended 1.0 outcome:
@@ -17,6 +20,8 @@ option values; the 0.6 adapter maps them). Each case name ends with its intended
 - `1.0: same`: one expectation for both versions.
 - `1.0: change §N: ...`: a deliberate change, described in that section of the 1.0 design doc.
   The case states both expectations with `byVersion` or `forVersion`.
+  `change(..., { compat: '1.0' })` marks the changes that `compat` can't undo, such as `NESTED`
+  using a savepoint.
 - `1.0: added §N`: 1.0 only, skipped on 0.6.
 - `1.0: open: ...`: not decided yet; skipped on 1.0.
 
@@ -42,6 +47,7 @@ transactions and loses writes, which the 1.0 cases already describe.
 ```sh
 pnpm test:semantics
 TEST_STORAGE_DRIVER=CLS_HOOKED pnpm vitest run --project semantics
+TEST_SUBJECT=compat pnpm vitest run --project semantics
 TEST_SUBJECT=1.0 TEST_DATABASE=mysql pnpm vitest run --project semantics
 TEST_SUBJECT=1.0 TEST_DATABASE=better-sqlite3 pnpm vitest run --project semantics
 ```

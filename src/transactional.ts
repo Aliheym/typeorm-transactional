@@ -1,6 +1,12 @@
 import type { DataSourceReference, TransactionOptions } from './options';
+import { runInTransaction } from './run-in-transaction';
 import { assertValidOptions } from './validate-options';
-import { type AnyMethod, type PromiseFunction, wrapMethod } from './wrap-in-transaction';
+import {
+  type AnyMethod,
+  type PromiseFunction,
+  type RunCall,
+  wrapMethod,
+} from './wrap-in-transaction';
 
 export interface TransactionalOptions extends TransactionOptions {
   exclude?: readonly (string | symbol)[];
@@ -81,15 +87,15 @@ const copyMetadata = (from: object, to: object) => {
   }
 };
 
-const wrapKeepingMetadata = (method: AnyMethod, options: TransactionOptions) => {
-  const wrapped = wrapMethod(method, options);
+const wrapKeepingMetadata = (method: AnyMethod, runCall: RunCall) => {
+  const wrapped = wrapMethod(method, runCall);
   copyMetadata(method, wrapped);
 
   return wrapped;
 };
 
-const wrapDecorated = (member: Member, options: TransactionOptions) => {
-  const wrapped = wrapKeepingMetadata(member.method, options);
+const wrapDecorated = (member: Member, runCall: RunCall) => {
+  const wrapped = wrapKeepingMetadata(member.method, runCall);
   markDecoratedOnItsOwn({ ...member, method: wrapped });
 
   return wrapped;
@@ -144,7 +150,7 @@ const warnWhenNoMethodIsAsync = (prototype: object) => {
 
 const wrapOwnMethods = (
   prototype: object,
-  options: TransactionOptions,
+  runCall: RunCall,
   exclude: readonly (string | symbol)[],
 ) => {
   warnWhenNoMethodIsAsync(prototype);
@@ -156,7 +162,7 @@ const wrapOwnMethods = (
 
     if (isDecoratedOnItsOwn(prototype, key, method)) continue;
 
-    const wrapped = wrapKeepingMetadata(method, options);
+    const wrapped = wrapKeepingMetadata(method, runCall);
     Object.defineProperty(prototype, key, { ...descriptor, value: wrapped });
   }
 };
@@ -211,6 +217,12 @@ const optionsOf = (
   return first;
 };
 
+export const methodDecorator = (runCall: RunCall): MethodDecorator =>
+  decorator(
+    (member) => wrapDecorated(member, runCall),
+    () => undefined,
+  );
+
 export function Transactional(options?: TransactionalOptions): TransactionalDecorator;
 export function Transactional(
   dataSource: DataSourceReference,
@@ -224,8 +236,9 @@ export function Transactional(
   assertValidOptions(options);
 
   const { exclude = [], ...methodOptions } = options;
-  const onMember = (member: Member) => wrapDecorated(member, methodOptions);
-  const onClass = (prototype: object) => wrapOwnMethods(prototype, methodOptions, exclude);
+  const runCall: RunCall = (work) => runInTransaction(work, methodOptions);
+  const onMember = (member: Member) => wrapDecorated(member, runCall);
+  const onClass = (prototype: object) => wrapOwnMethods(prototype, runCall, exclude);
 
   return decorator(onMember, onClass);
 }

@@ -52,7 +52,7 @@ jobs:
           cd "$RUNNER_TEMP/consumer-app"
           npm init -y
           npm install --no-audit --no-fund "$RUNNER_TEMP"/typeorm-transactional-*.tgz typeorm@^0.3
-          node package-entry-smoke-test.mjs typeorm-transactional typeorm-transactional/testing
+          node package-entry-smoke-test.mjs typeorm-transactional typeorm-transactional/compat typeorm-transactional/testing
           npm install --no-audit --no-fund @nestjs/common@^12 @nestjs/core@^12 @nestjs/typeorm@^12 reflect-metadata rxjs
           node package-entry-smoke-test.mjs typeorm-transactional/nest typeorm-transactional/nest/testing
 
@@ -88,12 +88,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        subject: ['0.6', '1.0']
+        subject: ['0.6', '1.0', 'compat']
         database: [postgres]
         typeorm: ['0.3.10', '^0.3', '^1']
         storageDriver: ['ASYNC_LOCAL_STORAGE', 'CLS_HOOKED']
         exclude:
           - subject: '1.0'
+            storageDriver: CLS_HOOKED
+          - subject: compat
             storageDriver: CLS_HOOKED
         include:
           - subject: '1.0'
@@ -119,6 +121,14 @@ jobs:
           - subject: '1.0'
             database: better-sqlite3
             typeorm: '^1'
+            storageDriver: ASYNC_LOCAL_STORAGE
+          - subject: compat
+            database: mysql
+            typeorm: '^0.3'
+            storageDriver: ASYNC_LOCAL_STORAGE
+          - subject: compat
+            database: better-sqlite3
+            typeorm: '^0.3'
             storageDriver: ASYNC_LOCAL_STORAGE
           # TypeORM 1.x dropped the sqlite3 driver.
           - subject: '1.0'
