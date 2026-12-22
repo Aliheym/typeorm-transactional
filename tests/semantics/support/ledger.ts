@@ -84,6 +84,7 @@ export interface Ledger {
   isCommitted(label: string): Promise<boolean>;
   currentIsolation(): Promise<IsolationLevel>;
   failWithDatabaseError(): Promise<unknown>;
+  failWithSnapshotConflict(): Promise<unknown>;
   limitLockWait(): Promise<unknown>;
 }
 
@@ -128,6 +129,7 @@ export const useLedgers = <Name extends string>(...names: Name[]) => {
         isCommitted: async (label: string) => (await observer.labels()).includes(label),
         currentIsolation: () => database.currentIsolation(query),
         failWithDatabaseError: () => database.failWithError(query),
+        failWithSnapshotConflict: () => database.failWithSnapshotConflict(query),
         limitLockWait: () => database.limitLockWait(query),
       } satisfies Ledger);
     }

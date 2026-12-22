@@ -53,6 +53,7 @@ export const sqliteDatabase = (driver: SqliteDriver): TestDatabase => ({
     return row?.read_uncommitted ? 'readUncommitted' : 'serializable';
   },
   failWithError: (query) => query('SELECT missing_column FROM ledger'),
+  failWithSnapshotConflict: async () => undefined,
   connectionId: async () => 0,
   killConnection: async () => undefined,
   limitLockWait: async () => undefined,
