@@ -26,7 +26,7 @@ export default defineConfig({
   themeConfig: {
     search: { provider: 'local' },
     socialLinks: [{ icon: 'github', link: repository }],
-    editLink: { pattern: `${repository}/edit/next/docs/:path`, text: 'Edit this page on GitHub' },
+    editLink: { pattern: `${repository}/edit/main/docs/:path`, text: 'Edit this page on GitHub' },
     sidebar: [
       {
         text: 'Start here',

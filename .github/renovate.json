@@ -1,6 +1,8 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": ["config:recommended", "helpers:pinGitHubActionDigests"],
+  "baseBranchPatterns": ["$default", "0.6.x"],
+  "useBaseBranchConfig": "merge",
   "schedule": ["* 0-5 * * 1"],
   "minimumReleaseAge": "7 days",
   "semanticCommits": "enabled",

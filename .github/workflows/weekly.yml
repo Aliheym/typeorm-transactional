@@ -4,11 +4,6 @@ on:
   schedule:
     - cron: '0 6 * * 1'
   workflow_dispatch:
-  workflow_call:
-    inputs:
-      ref:
-        type: string
-        default: ''
   pull_request:
     paths:
       - .github/workflows/app.yml
@@ -46,7 +41,6 @@ jobs:
       app: ${{ matrix.app }}
       runtime: ${{ matrix.runtime }}
       newest: true
-      ref: ${{ inputs.ref }}
 
   deno:
     name: Deno (best effort)
@@ -67,8 +61,6 @@ jobs:
           --health-retries 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ inputs.ref }}
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 

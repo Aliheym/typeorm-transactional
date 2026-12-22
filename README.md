@@ -6,7 +6,7 @@ Transactions for your existing TypeORM code, with no transaction object to pass 
 
 You save an order, you charge the card, the card is declined. Now there's an order nobody paid for. Wrap both in a transaction and it's all or nothing, without changing the functions you already have.
 
-> This is the README for 1.0, which isn't stable yet. For 0.6, see [the `main` branch](https://github.com/Aliheym/typeorm-transactional/tree/main#readme).
+> 1.0 is a release candidate. Without `@next`, npm still installs 0.6, the current stable version: see [its README](https://github.com/Aliheym/typeorm-transactional/tree/0.6.x#readme). Coming from 0.x? [The migration guide](https://aliheym.github.io/typeorm-transactional/migration) shows what to change.
 
 ## Install
 
@@ -70,6 +70,7 @@ It works with NestJS 9 to 12.
 
 - [Getting started](https://aliheym.github.io/typeorm-transactional/getting-started)
 - [NestJS](https://aliheym.github.io/typeorm-transactional/nestjs)
+- [Moving from 0.x to 1.0](https://aliheym.github.io/typeorm-transactional/migration)
 - [Changelog](CHANGELOG.md)
 
 ## Credits
