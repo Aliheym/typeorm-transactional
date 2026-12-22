@@ -48,9 +48,15 @@ const readOnlyStatementsByFamily: Record<Family, ReadOnlyStatements | undefined>
 };
 
 const mysqlDeadlockErrno = 1213;
+const mariadbSnapshotConflictErrno = 1020;
 
-const isMysqlDeadlock = (error: unknown) =>
-  (error as { errno?: unknown } | undefined)?.errno === mysqlDeadlockErrno;
+const mysqlConflictErrnos: ReadonlySet<unknown> = new Set([
+  mysqlDeadlockErrno,
+  mariadbSnapshotConflictErrno,
+]);
+
+const isMysqlConflict = (error: unknown) =>
+  mysqlConflictErrnos.has((error as { errno?: unknown } | undefined)?.errno);
 
 const postgresConflictCodes: ReadonlySet<unknown> = new Set(['40001', '40P01']);
 
@@ -59,7 +65,7 @@ const isPostgresConflict = (error: unknown) =>
 
 const transactionConflictByFamily: Record<Family, (error: unknown) => boolean> = {
   postgres: isPostgresConflict,
-  mysql: isMysqlDeadlock,
+  mysql: isMysqlConflict,
   sqlite: () => false,
   other: () => false,
 };
@@ -93,7 +99,7 @@ const describeDialect = (dataSource: DataSource): Dialect => {
     defaultIsolationLevel: defaultIsolationLevelOf(type, family),
     sharesOneQueryRunner: family === 'sqlite',
     abortsOnFailedStatement: family === 'postgres',
-    endsTransactionOnError: family === 'mysql' ? isMysqlDeadlock : undefined,
+    endsTransactionOnError: family === 'mysql' ? isMysqlConflict : undefined,
     tracksFailedStatements: family === 'postgres' || family === 'mysql',
     isTransactionConflict: transactionConflictByFamily[family],
   };

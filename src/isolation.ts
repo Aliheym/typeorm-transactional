@@ -1,6 +1,5 @@
 import { IsolationLevelMismatchError } from './errors';
 import type { IsolationLevel } from './options';
-import type { Transaction } from './transaction';
 
 const strength: Record<IsolationLevel, number> = {
   readUncommitted: 0,
@@ -16,10 +15,9 @@ interface JoiningCall {
 
 export const assertJoinableIsolation = (
   requested: IsolationLevel | undefined,
-  transaction: Transaction,
+  active: IsolationLevel | undefined,
   { callName, tolerate }: JoiningCall = {},
 ) => {
-  const active = transaction.isolationLevel;
   if (!requested || !active) return;
 
   const activeIsWeaker = strength[active] < strength[requested];

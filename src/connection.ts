@@ -9,6 +9,7 @@ import {
   type TypeormIsolationLevel,
   toTypeormIsolationLevel,
 } from './dialect';
+import { isObject } from './error-causes';
 import {
   ParallelSavepointError,
   SingleConnectionError,
@@ -109,6 +110,7 @@ export class TransactionConnection {
   holdsConnection = false;
   private ownLevel = 1;
   private firstFailedStatement: { error: unknown; level: number } | undefined;
+  private readonly raisedConflicts = new WeakSet<object>();
   private endedByDatabase: { error: unknown } | undefined;
   private commitSent = false;
   private endTurn = ignore;
@@ -141,6 +143,10 @@ export class TransactionConnection {
 
   get mayHaveCommitted() {
     return this.commitSent && !this.lostToConflict;
+  }
+
+  lostToConflictWith(causes: readonly object[]) {
+    return this.lostToConflict || causes.some((cause) => this.raisedConflicts.has(cause));
   }
 
   createQueryRunner(): QueryRunner {
@@ -192,6 +198,9 @@ export class TransactionConnection {
   }
 
   private recordFailedStatement(error: unknown) {
+    const isConflict = isObject(error) && this.dialect.isTransactionConflict(error);
+    if (isConflict) this.raisedConflicts.add(error);
+
     if (this.dialect.abortsOnFailedStatement) {
       this.firstFailedStatement ??= { error, level: transactionDepthOf(this.runner) };
     }
@@ -209,7 +218,7 @@ export class TransactionConnection {
       await this.enter();
 
       const requestedLevel = fromTypeormIsolationLevel(isolationLevel);
-      assertJoinableIsolation(requestedLevel, this.transaction);
+      assertJoinableIsolation(requestedLevel, this.transaction.isolationLevel);
 
       return traceSavepoint('create', this.details, () =>
         this.savepoints.openForView(view, isolationLevel),
@@ -329,8 +338,19 @@ export class TransactionConnection {
 
   private async abandon() {
     await this.rollbackEverything().catch(ignore);
+    await this.rollbackUncountedTransaction().catch(ignore);
 
     await this.release();
+  }
+
+  // TypeORM counts a transaction only once its isolation level is set: a refused level leaves one open.
+  // On a query runner that others share, a transaction it doesn't count may be theirs.
+  private async rollbackUncountedTransaction() {
+    if (this.dialect.sharesOneQueryRunner) return;
+
+    const { runner } = this;
+    const isOpenButUncounted = runner.isTransactionActive && transactionDepthOf(runner) === 0;
+    if (isOpenButUncounted) await runner.rollbackTransaction();
   }
 
   async end(outcome: Outcome) {

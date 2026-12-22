@@ -3,7 +3,12 @@ import { describe, expect } from 'vitest';
 import { added, scenario } from './support/intent';
 import { useLedgers } from './support/ledger';
 import { expectToAbort, expectTransactionalError } from './support/outcomes';
-import { type IsolationLevel, type Propagation, subject } from './support/subject';
+import {
+  type IsolationLevel,
+  type Propagation,
+  subject,
+  type TransactionOptions,
+} from './support/subject';
 
 const { runInTransaction } = subject;
 
@@ -119,6 +124,20 @@ describe('enabling transactions on a DataSource', () => {
       );
 
       expect(error.message).toContain("'requiresNew'");
+    },
+  );
+
+  scenario(
+    'S14',
+    'an option name the library does not know is rejected before running the function',
+    added('§8'),
+    async () => {
+      const misspelled = { isolation: 'serializable' } as TransactionOptions;
+
+      const outcome = runInTransaction(() => ledger.write('a'), misspelled);
+
+      await expectTransactionalError(outcome, 'InvalidOptionError');
+      expect(await ledger.committedLabels()).toEqual([]);
     },
   );
 

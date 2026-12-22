@@ -53,10 +53,17 @@ const loseADeadlockOnTheFirstAttempt = async () => {
   };
 };
 
-const expectRetryAfterADeadlock = async (whenLost: (error: unknown) => unknown) => {
+type Lose = () => Promise<unknown>;
+
+const inTheCallItself = (lose: Lose) => lose();
+
+const expectRetryAfterADeadlock = async (
+  whenLost: (error: unknown) => unknown,
+  runInside: (lose: Lose) => Promise<unknown> = inTheCallItself,
+) => {
   const body = await loseADeadlockOnTheFirstAttempt();
 
-  await runInTransaction(() => body(whenLost), { retry: 2 });
+  await runInTransaction(() => runInside(() => body(whenLost)), { retry: 2 });
 
   expect(await ledger.committedLabels()).toEqual(['x after a retry', 'y']);
 };
@@ -115,6 +122,27 @@ describe('retrying after a transaction conflict', () => {
   );
 
   scenario(
+    'R29',
+    'a row that changed since it was read, as MariaDB reports a snapshot conflict, runs the call again',
+    added('§11'),
+    async () => {
+      let runs = 0;
+
+      await runInTransaction(
+        async () => {
+          runs += 1;
+          await ledger.write(`attempt ${runs}`);
+          if (runs === 1) await ledger.failWithSnapshotConflict();
+        },
+        { retry: 2 },
+      );
+
+      expect(await ledger.committedLabels()).toEqual(['attempt 2']);
+    },
+    { onlyOn: 'rollsBackTransactionOnDeadlock' },
+  );
+
+  scenario(
     'R22',
     'a call that caught the deadlock and failed on a later query runs again too',
     added('§11'),
@@ -167,6 +195,48 @@ describe('retrying after a transaction conflict', () => {
       expect(runs).toBe(1);
     },
     { onlyOn: 'abortsTransactionOnStatementError' },
+  );
+
+  scenario(
+    'R26',
+    'a deadlock inside a NESTED call that nobody catches runs the outer call again',
+    added('§11'),
+    async () => {
+      const inNestedCall = (lose: Lose) => runInTransaction(lose, { propagation: 'nested' });
+
+      await expectRetryAfterADeadlock(rethrow, inNestedCall);
+    },
+    { onlyOn: 'connectionPool' },
+  );
+
+  scenario(
+    'R27',
+    'a deadlock inside dataSource.transaction() that nobody catches runs the call again',
+    added('§11'),
+    async () => {
+      const inManagerTransaction = (lose: Lose) => ledger.dataSource.transaction(lose);
+
+      await expectRetryAfterADeadlock(rethrow, inManagerTransaction);
+    },
+    { onlyOn: 'connectionPool' },
+  );
+
+  scenario(
+    'R28',
+    'a deadlock from a NESTED call that reaches the caller as the cause of another error runs again',
+    added('§11'),
+    async () => {
+      const wrappedByTheCaller = async (lose: Lose) => {
+        try {
+          await runInTransaction(lose, { propagation: 'nested' });
+        } catch (cause) {
+          throw new Error('could not move the stock', { cause });
+        }
+      };
+
+      await expectRetryAfterADeadlock(rethrow, wrappedByTheCaller);
+    },
+    { onlyOn: 'connectionPool' },
   );
 });
 
