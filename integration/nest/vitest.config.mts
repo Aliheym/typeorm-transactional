@@ -9,7 +9,7 @@ const resolveLibraryToSource = {
     { find: /^typeorm-transactional$/, replacement: `${librarySource}/index.ts` },
     { find: /^typeorm-transactional\/(.+)$/, replacement: `${librarySource}/$1/index.ts` },
   ],
-  dedupe: ['@nestjs/common', '@nestjs/typeorm'],
+  dedupe: ['@nestjs/common', '@nestjs/typeorm', 'typeorm'],
 };
 
 const measuresCoverage = process.env.TEST_LIBRARY === 'source';

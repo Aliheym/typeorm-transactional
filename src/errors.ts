@@ -110,7 +110,7 @@ export class UnfinishedSavepointError extends TransactionalError {
     readonly openSavepoints: number,
   ) {
     super(
-      `The transactional call returned while ${openSavepoints} savepoint(s) on ${dataSourceName} were still open, so the transaction was rolled back. Commit or roll back every savepoint started with startTransaction() before returning.`,
+      `The transactional call returned while ${openSavepoints} savepoint(s) on ${dataSourceName} were still open, so the transaction was rolled back. Usually an await is missing: await every dataSource.transaction() and 'nested' call, and end every savepoint started with startTransaction() before returning. For work that should not hold up this call, use propagation 'requiresNew'.`,
     );
   }
 }
@@ -217,7 +217,7 @@ export class ParallelSavepointError extends TransactionalError {
 
   constructor() {
     super(
-      "Another savepoint is already open in this transaction. Savepoints form a stack on one connection, so parallel 'nested' calls or dataSource.transaction() calls would undo each other's work. Run them one after another, or use propagation 'requiresNew'.",
+      "Another savepoint is already open in this transaction. Savepoints form a stack on one connection, so parallel 'nested' calls or dataSource.transaction() calls would undo each other's work. Await each one before starting the next, or use propagation 'requiresNew'.",
     );
   }
 }

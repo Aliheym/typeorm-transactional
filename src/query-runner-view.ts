@@ -5,6 +5,10 @@ import type { TypeormIsolationLevel } from './dialect';
 import { TransactionOwnershipError } from './errors';
 import type { Savepoint } from './savepoint-stack';
 
+const connectionByView = new WeakMap<QueryRunner, TransactionConnection>();
+
+export const connectionOfView = (queryRunner: QueryRunner) => connectionByView.get(queryRunner);
+
 const releaseNothing = async () => {};
 
 export class QueryRunnerView {
@@ -52,6 +56,7 @@ export class QueryRunnerView {
         }
       },
     });
+    connectionByView.set(this.proxy, connection);
   }
 
   private managerForCaller() {

@@ -104,7 +104,11 @@ describe('retrying after a transaction conflict', () => {
         if (count === 0) await bothHaveRead();
         await ledger.write(`${name} ${count + 1}`);
       };
-      const options = { isolationLevel: 'serializable', retry: 5 } as const;
+      const untilTheOtherCommitEnds = { attempts: 100, delay: 50 };
+      const options = {
+        isolationLevel: 'serializable',
+        retry: untilTheOtherCommitEnds,
+      } as const;
 
       await Promise.all([
         runInTransaction(append('a'), options),
