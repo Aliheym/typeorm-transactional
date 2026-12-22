@@ -83,9 +83,11 @@
   },
   "scripts": {
     "build": "rm -rf dist && tsc -p tsconfig.build.json",
-    "check": "biome ci . && tsc -p tsconfig.json && tsc -p tests/semantics/tsconfig.json",
+    "check": "biome ci . && tsc -p tsconfig.json && tsc -p tests/semantics/tsconfig.json && tsc -p docs/tsconfig.json",
     "check:package": "publint --strict && attw --pack .",
     "fix": "biome check --write .",
+    "docs:dev": "vitepress dev docs",
+    "docs:build": "vitepress build docs",
     "test": "vitest run --project unit",
     "setup-test-db": "pnpm teardown-test-db; docker compose -f tests/docker-compose.yaml up -d --wait",
     "teardown-test-db": "docker compose -f tests/docker-compose.yaml down --remove-orphans -v",
@@ -125,6 +127,7 @@
     "typeorm": "0.3.31",
     "typeorm-transactional-0.6": "npm:typeorm-transactional@0.6.1",
     "typescript": "7.1.2",
+    "vitepress": "^1.6.4",
     "vitest": "^5.1.2"
   }
 }

@@ -1,0 +1,12 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "experimentalDecorators": true,
+    "emitDecoratorMetadata": true,
+    "paths": {
+      "typeorm-transactional": ["../src/index.ts"],
+      "typeorm-transactional/nest": ["../src/nest/index.ts"]
+    }
+  },
+  "include": ["examples", ".vitepress/config.mts"]
+}

@@ -34,6 +34,9 @@ jobs:
       - name: Lint, format and type-check
         run: pnpm check
 
+      - name: Build the docs
+        run: pnpm docs:build
+
       - name: Build
         run: pnpm build
 
