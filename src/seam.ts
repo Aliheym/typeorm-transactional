@@ -1,12 +1,13 @@
 import type { DataSource, EntityManager, QueryRunner } from 'typeorm';
 import { assertCanQueryOutsideTransactions } from './connection';
 import { currentScope } from './context';
-import { fromTypeormIsolationLevel, type TypeormIsolationLevel } from './dialect';
+import { dialectOf, fromTypeormIsolationLevel, type TypeormIsolationLevel } from './dialect';
 import { CrossDatabaseError } from './errors';
 import { describeDataSource, enlistsImplicitly } from './registry';
 import { runInTransaction } from './run-in-transaction';
 import { findTransaction, savepointLayersFor, type TransactionLookup } from './scope';
 import type { CreateQueryRunner } from './transaction';
+import { runPlainTransactionInTurn } from './turns';
 
 type ManagerWork = (manager: EntityManager) => unknown;
 type ManagerTransaction = (
@@ -85,7 +86,13 @@ const transactionNestedInsideScopes = (dataSource: DataSource) =>
     const nestsInsideScope = transaction !== undefined && !isBoundElsewhere && work !== undefined;
     if (nestsInsideScope) return runAsNestedCall(dataSource, work, isolation);
 
-    return prototypeTransactionOf(this).call(this, isolationOrWork, maybeWork);
+    const runPlainTransaction = () =>
+      prototypeTransactionOf(this).call(this, isolationOrWork, maybeWork);
+    if (!dialectOf(dataSource).sharesOneQueryRunner) return runPlainTransaction();
+
+    assertCanQueryOutsideTransactions(dataSource);
+
+    return runPlainTransactionInTurn(dataSource, runPlainTransaction);
   };
 
 const routeQueryRunners = (dataSource: DataSource) => {

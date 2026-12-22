@@ -511,4 +511,133 @@ describe('concurrent transactions on a database with one connection', () => {
     },
     { notOn: 'connectionPool' },
   );
+
+  scenario(
+    'C22',
+    'dataSource.transaction() outside a call waits for an open transaction and keeps its own writes',
+    added('§5'),
+    async () => {
+      const outerWrote = createLatch();
+      const outer = runInTransaction(async () => {
+        await ledger.write('outer');
+        outerWrote.open();
+        await nextMacrotask();
+        throw new Abort();
+      });
+
+      await outerWrote.opened;
+      const plain = ledger.dataSource.transaction((manager) =>
+        manager.insert('Entry', { label: 'plain' }),
+      );
+
+      await expect(outer).rejects.toBeInstanceOf(Abort);
+      await plain;
+      expect(await ledger.committedLabels()).toEqual(['plain']);
+    },
+    { notOn: 'connectionPool' },
+  );
+
+  scenario(
+    'C23',
+    'a transactional call waits for an open dataSource.transaction()',
+    added('§5'),
+    async () => {
+      const plainWrote = createLatch();
+      const plain = ledger.dataSource.transaction(async (manager) => {
+        await manager.insert('Entry', { label: 'plain' });
+        plainWrote.open();
+        await nextMacrotask();
+        throw new Abort();
+      });
+
+      await plainWrote.opened;
+      const call = runInTransaction(() => ledger.write('call'));
+
+      await expect(plain).rejects.toBeInstanceOf(Abort);
+      await call;
+      expect(await ledger.committedLabels()).toEqual(['call']);
+    },
+    { notOn: 'connectionPool' },
+  );
+
+  scenario(
+    'C24',
+    'transactions started inside dataSource.transaction() are savepoints in it, not waiting for it',
+    added('§5'),
+    async () => {
+      await ledger.dataSource.transaction(async (manager) => {
+        await manager.insert('Entry', { label: 'plain' });
+        await runInTransaction(() => ledger.write('call'));
+        await ledger.dataSource.transaction((inner) => inner.insert('Entry', { label: 'inner' }));
+        await swallowAbort(writeThenFailWith(ledger, 'required', 'undone'));
+      });
+
+      expect(await ledger.committedLabels()).toEqual(['call', 'inner', 'plain']);
+    },
+    { notOn: 'connectionPool' },
+  );
+
+  scenario(
+    'C25',
+    'work left running by dataSource.transaction() waits its turn after that transaction ended',
+    added('§5'),
+    async () => {
+      const plainEnded = createLatch();
+      let leftRunning: Promise<void> | undefined;
+      await ledger.dataSource.transaction(async () => {
+        leftRunning = plainEnded.opened.then(() => runInTransaction(() => ledger.write('late')));
+      });
+
+      const outer = runInTransaction(async () => {
+        await ledger.write('outer');
+        plainEnded.open();
+        await nextMacrotask();
+        throw new Abort();
+      });
+
+      await expect(outer).rejects.toBeInstanceOf(Abort);
+      await leftRunning;
+      expect(await ledger.committedLabels()).toEqual(['late']);
+    },
+    { notOn: 'connectionPool' },
+  );
+
+  scenario(
+    'C26',
+    'parallel calls inside dataSource.transaction() take turns, each with its own outcome',
+    added('§5'),
+    async () => {
+      await ledger.dataSource.transaction(async () => {
+        await Promise.allSettled([
+          runInTransaction(async () => {
+            await ledger.write('undone');
+            await nextMacrotask();
+            throw new Abort();
+          }),
+          runInTransaction(() => ledger.write('kept')),
+        ]);
+      });
+
+      expect(await ledger.committedLabels()).toEqual(['kept']);
+    },
+    { notOn: 'connectionPool' },
+  );
+
+  scenario(
+    'C27',
+    'dataSource.transaction() in a NOT_SUPPORTED call inside a transaction is refused, not left waiting',
+    added('§5'),
+    async () => {
+      const outcome = runInTransaction(async () => {
+        await ledger.write('outer');
+        await runWith('notSupported', () =>
+          ledger.dataSource.transaction((manager) => manager.insert('Entry', { label: 'inner' })),
+        );
+      });
+
+      await expectTransactionalError(outcome, 'SingleConnectionError');
+      expect(await ledger.committedLabels()).toEqual([]);
+    },
+    { notOn: 'connectionPool' },
+  );
 });

@@ -8,7 +8,6 @@ import {
   fromTypeormIsolationLevel,
   type TypeormIsolationLevel,
   toTypeormIsolationLevel,
-  waitForTurnToTransact,
 } from './dialect';
 import {
   ParallelSavepointError,
@@ -32,6 +31,7 @@ import {
 } from './savepoint-stack';
 import { enclosingTransactionHolds, isInsideLayer, savepointLayersFor } from './scope';
 import type { Outcome, Transaction } from './transaction';
+import { waitForTurnToTransact } from './turns';
 
 type AnyMethod = (...args: unknown[]) => unknown;
 

@@ -133,19 +133,3 @@ export const fromTypeormIsolationLevel = (level: TypeormIsolationLevel) => {
 
   return isolationLevelsByTypeormName.get(level);
 };
-
-const transactionQueues = new WeakMap<DataSource, Promise<void>>();
-
-export const waitForTurnToTransact = async (dataSource: DataSource) => {
-  const previousTurn = transactionQueues.get(dataSource) ?? Promise.resolve();
-  let endTurn = () => {};
-  const ownTurn = new Promise<void>((resolve) => {
-    endTurn = resolve;
-  });
-  const queueAfterOwnTurn = previousTurn.then(() => ownTurn);
-
-  transactionQueues.set(dataSource, queueAfterOwnTurn);
-  await previousTurn;
-
-  return endTurn;
-};
