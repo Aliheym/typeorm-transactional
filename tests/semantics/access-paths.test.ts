@@ -1,5 +1,6 @@
 import { describe, expect } from 'vitest';
 
+import { database } from './support/database';
 import { added, change, same, scenario } from './support/intent';
 import {
   failNextTransactionRollback,
@@ -25,6 +26,14 @@ const joinsOnlyIn10 = () => byVersion({ '0.6': false, '1.0': true });
 const rolledBackWith = async (label: string, write: () => Promise<unknown>) => {
   await expectToAbort(write);
   return !(await ledger.isCommitted(label));
+};
+
+const readIsolation = () => ledger.currentIsolation();
+
+const expectIsolationMismatchIn = async (outcome: Promise<unknown>) => {
+  const error = await expectTransactionalError(outcome, 'IsolationLevelMismatchError');
+
+  expect(error).toMatchObject({ requested: 'serializable', callName: readIsolation.name });
 };
 
 describe('ways of reaching the database inside a transaction', () => {
@@ -320,6 +329,124 @@ describe('ways of reaching the database inside a transaction', () => {
       expect(await ledger.committedLabels()).toEqual([]);
       expect(await second.committedLabels()).toEqual(['a']);
     },
+  );
+
+  scenario(
+    'A68',
+    'with a second DataSource registered, REQUIRED joins a transaction with a stricter isolation level requested',
+    change(
+      '§6',
+      '0.6 silently keeps the outer level; 1.0 rejects with an isolation mismatch error',
+    ),
+    async () => {
+      const outcome = runInTransaction(async () => {
+        await ledger.write('outer');
+
+        return runInTransaction(readIsolation, { isolationLevel: 'serializable' });
+      });
+
+      await forVersion({
+        '0.6': () => expect(outcome).resolves.toBe(database.defaultIsolation),
+        '1.0': () => expectIsolationMismatchIn(outcome),
+      });
+      expect(await ledger.committedLabels()).toEqual(byVersion({ '0.6': ['outer'], '1.0': [] }));
+    },
+    { onlyOn: 'isolationStricterThanDefault' },
+  );
+
+  scenario(
+    'A69',
+    'with a second DataSource registered, the stricter level is also refused when the inner call runs the first query',
+    change(
+      '§6',
+      '0.6 silently keeps the outer level; 1.0 rejects with an isolation mismatch error',
+    ),
+    async () => {
+      const outcome = runInTransaction(() =>
+        runInTransaction(readIsolation, { isolationLevel: 'serializable' }),
+      );
+
+      await forVersion({
+        '0.6': () => expect(outcome).resolves.toBe(database.defaultIsolation),
+        '1.0': () => expectIsolationMismatchIn(outcome),
+      });
+    },
+    { onlyOn: 'isolationStricterThanDefault' },
+  );
+
+  scenario(
+    'A71',
+    'with a second DataSource registered, dataSource.transaction() with a stricter level is refused as the first query of a transaction',
+    added('§6'),
+    async () => {
+      const outcome = runInTransaction(() =>
+        ledger.dataSource.transaction('SERIALIZABLE', readIsolation),
+      );
+
+      await expectTransactionalError(outcome, 'IsolationLevelMismatchError');
+    },
+    { onlyOn: 'isolationStricterThanDefault' },
+  );
+
+  scenario(
+    'A72',
+    'with a second DataSource registered, MANDATORY with a stricter level is refused as the first query of a transaction',
+    added('§6'),
+    async () => {
+      const outcome = runInTransaction(() =>
+        runInTransaction(readIsolation, {
+          propagation: 'mandatory',
+          isolationLevel: 'serializable',
+        }),
+      );
+
+      await expectIsolationMismatchIn(outcome);
+    },
+    { onlyOn: 'isolationStricterThanDefault' },
+  );
+
+  scenario(
+    'A67',
+    'with a stricter level, REQUIRES_NEW is refused when its query joins the outer transaction on the other DataSource',
+    added('§6'),
+    async () => {
+      const readIsolationAfterOwnWrite = async () => {
+        await second.write('own');
+
+        return readIsolation();
+      };
+
+      const outcome = runInTransaction(async () => {
+        await ledger.write('outer');
+
+        return runInTransaction(readIsolationAfterOwnWrite, {
+          propagation: 'requiresNew',
+          isolationLevel: 'serializable',
+        });
+      });
+
+      await expectTransactionalError(outcome, 'IsolationLevelMismatchError');
+      expect(await second.committedLabels()).toEqual([]);
+    },
+    { onlyOn: 'isolationStricterThanDefault' },
+  );
+
+  scenario(
+    'A70',
+    'an inner call with a stricter level that only touches the second DataSource runs its own transaction at that level',
+    added('§6'),
+    async () => {
+      const isolation = await runInTransaction(async () => {
+        await ledger.write('outer');
+
+        return runInTransaction(() => second.currentIsolation(), {
+          isolationLevel: 'serializable',
+        });
+      });
+
+      expect(isolation).toBe('serializable');
+    },
+    { onlyOn: 'isolationStricterThanDefault' },
   );
 
   scenario(

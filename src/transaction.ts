@@ -77,10 +77,15 @@ export class Transaction implements RollbackUnit {
 
   get isolationLevel(): IsolationLevel | undefined {
     const { dataSource } = this;
-    const explicitLevel = this.settings.isolationLevel;
-    if (explicitLevel || !dataSource) return explicitLevel;
+    if (!dataSource) return this.ownSettings.isolationLevel;
 
-    return dialectOf(dataSource).defaultIsolationLevel;
+    return this.isolationLevelOn(dataSource);
+  }
+
+  isolationLevelOn(dataSource: DataSource): IsolationLevel | undefined {
+    const explicitLevel = this.settingsFor(dataSource).isolationLevel;
+
+    return explicitLevel ?? dialectOf(dataSource).defaultIsolationLevel;
   }
 
   owns(queryRunner: QueryRunner) {

@@ -78,6 +78,25 @@ describe('work that outlives its transaction, such as a pooled connection or a t
     },
   );
 
+  it('does not keep the work of an inner call that asked for an isolation level', async () => {
+    const runInnerCallHoldingPayload = async () => {
+      const payload = { rows: [1, 2, 3] };
+      const workOnPayload = async () => {
+        payload.rows.pop();
+
+        return keepContext();
+      };
+      const keptContext = await runInTransaction(workOnPayload, { isolationLevel: 'serializable' });
+
+      return { payload: new WeakRef(payload), keptContext };
+    };
+
+    const { payload, keptContext } = await runInTransaction(runInnerCallHoldingPayload);
+
+    expect(await isCollected(payload)).toBe(true);
+    keptContext();
+  });
+
   it('does not keep what a hook captured in an attempt that was retried', async () => {
     const attempts: { payload: WeakRef<object>; keptContext: () => void }[] = [];
     const failOnce = async () => {

@@ -13,7 +13,12 @@ import {
 } from './errors';
 import { type Completion, HookCollection } from './hook-collection';
 import { assertJoinableIsolation } from './isolation';
-import type { Propagation, TransactionDefaults, TransactionOptions } from './options';
+import type {
+  IsolationLevel,
+  Propagation,
+  TransactionDefaults,
+  TransactionOptions,
+} from './options';
 import {
   assertAnyDataSourceEnabled,
   enlistsImplicitly,
@@ -24,7 +29,7 @@ import {
 import { delayBeforeRetry } from './retry';
 import { type RollbackUnit, rollsBackOn } from './rollback-unit';
 import { SavepointLayer } from './savepoint-layer';
-import { detachFromFinishedScopes, liveUnitOn, type Scope } from './scope';
+import { detachFromFinishedScopes, type JoinCheck, liveUnitOn, type Scope } from './scope';
 import { holdForFlush } from './testing-mode';
 import type { Tolerances } from './tolerances';
 import { type Outcome, settingsForCall, Transaction } from './transaction';
@@ -114,13 +119,27 @@ const withCause = (error: unknown, cause: unknown) => {
 
 const assertIsolationFits = (
   { name, options }: CallRules,
-  transaction: Transaction,
+  active: IsolationLevel | undefined,
   tolerate?: () => void,
-) => assertJoinableIsolation(options.isolationLevel, transaction, { callName: name, tolerate });
+) => assertJoinableIsolation(options.isolationLevel, active, { callName: name, tolerate });
 
 const assertCanJoin = (rules: CallRules, { transaction }: RollbackUnit, tolerate?: () => void) => {
   transaction.assertNotFinished();
-  assertIsolationFits(rules, transaction, tolerate);
+  assertIsolationFits(rules, transaction.isolationLevel, tolerate);
+};
+
+const isolationCheckOnJoin = (
+  { name, options: { isolationLevel } }: CallRules,
+  tolerate?: () => void,
+): JoinCheck | undefined => {
+  if (!isolationLevel) return undefined;
+
+  const joiningCall = { callName: name, tolerate };
+
+  return (transaction, dataSource) => {
+    const active = transaction.isolationLevelOn(dataSource);
+    assertJoinableIsolation(isolationLevel, active, joiningCall);
+  };
 };
 
 const errorOf = (ending: Ending<unknown>) => (ending.failed ? ending.error : undefined);
@@ -197,8 +216,10 @@ const runJoined = async <T>(call: Call<T>, unit: RollbackUnit) => {
   const { fn, tolerances, outer, dataSource } = call;
   assertCanJoin(call, unit, tolerances.isolationMismatch);
 
+  const joinCheck = isolationCheckOnJoin(call, tolerances.isolationMismatch);
+
   try {
-    return await runInScope({ kind: 'joined', outer, dataSource, unit }, fn);
+    return await runInScope({ kind: 'joined', outer, dataSource, unit, joinCheck }, fn);
   } catch (error) {
     markRollbackOnlyIfItFails(error, call, unit);
 
@@ -219,9 +240,9 @@ const runNested = async <T>(call: Call<T>, parent: RollbackUnit) => {
   assertCanJoin(call, parent);
 
   const layer = new SavepointLayer(parent.transaction);
-  const result = await settle(async () =>
-    runInScope({ kind: 'nested', outer, dataSource, layer }, fn),
-  );
+  const joinCheck = isolationCheckOnJoin(call);
+  const scope: Scope = { kind: 'nested', outer, dataSource, layer, joinCheck };
+  const result = await settle(async () => runInScope(scope, fn));
 
   const ending = withRollbackOnly(result, layer);
   const outcome = outcomeAfter(ending, options, layer);
@@ -331,6 +352,7 @@ const runInNewTransaction = async <T>(call: Call<T>, participant?: RollbackUnit)
     dataSource,
     transaction,
     prefersOuterTransactions: participant !== undefined,
+    joinCheck: isolationCheckOnJoin(call, tolerances.isolationMismatch),
   };
 
   const result = await settle(async () => runInScope(scope, fn));
@@ -399,7 +421,7 @@ const assertIsolationOnTheOnlyDataSource = (rules: CallRules, { transaction }: R
   if (!onlyDataSource) return;
 
   if (transaction.dataSource === onlyDataSource) {
-    assertIsolationFits(rules, transaction, rules.tolerances.isolationMismatch);
+    assertIsolationFits(rules, transaction.isolationLevel, rules.tolerances.isolationMismatch);
   }
 };
 
