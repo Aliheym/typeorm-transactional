@@ -50,3 +50,9 @@
 - Refactor: compile for ES2022 instead of ES5, with native `async`/`await` and classes ([#83](https://github.com/Aliheym/typeorm-transactional/pull/83)).
 - Chore: update dev tooling to TypeScript 5.9, ESLint 9, Prettier 3 and Jest 30, and check in CI that the package can be imported from ESM ([#80](https://github.com/Aliheym/typeorm-transactional/pull/80)).
 - Chore: README: upgrading from 0.5, the deprecation warnings and how to silence them, TypeORM 1.x ([#84](https://github.com/Aliheym/typeorm-transactional/pull/84)).
+
+# 0.6.1
+
+- Fix: when a `runOnTransactionCommit`, `runOnTransactionRollback` or `runOnTransactionComplete` hook throws, the hooks registered after it still run. The error is still raised as an uncaught exception ([#113](https://github.com/Aliheym/typeorm-transactional/pull/113)).
+- Fix: log a `TYPEORM_TRANSACTIONAL_WARN001` warning when Postgres will roll back a transaction because a failed statement's error was caught. Behaviour is unchanged: the call still resolves ([#115](https://github.com/Aliheym/typeorm-transactional/pull/115)). See [Warning: the transaction will be rolled back](README.md#warning-the-transaction-will-be-rolled-back).
+- Feature: deprecation warnings for two more changes coming in 1.0: `TYPEORM_TRANSACTIONAL_DEP003` when a joined call fails, its error is caught and the transaction still commits, and `TYPEORM_TRANSACTIONAL_DEP004` when a transaction hook is registered ([#114](https://github.com/Aliheym/typeorm-transactional/pull/114)). See [Deprecation warnings](README.md#deprecation-warnings).
