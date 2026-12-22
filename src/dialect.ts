@@ -115,6 +115,20 @@ export const dialectOf = (dataSource: DataSource) => {
   return dialect;
 };
 
+interface DataSourceWithItsOwnLevel {
+  options: { isolationLevel?: TypeormIsolationLevel };
+  driver?: { supportedIsolationLevels?: readonly unknown[] };
+}
+
+export const startingIsolationLevelOf = (dataSource: DataSource) => {
+  const { options, driver } = dataSource as DataSourceWithItsOwnLevel;
+  // TypeORM 0.3 ignores the option; only 1.x drivers have `supportedIsolationLevels`.
+  const isAppliedByTypeorm = driver?.supportedIsolationLevels?.includes(options.isolationLevel);
+  if (isAppliedByTypeorm) return fromTypeormIsolationLevel(options.isolationLevel);
+
+  return dialectOf(dataSource).defaultIsolationLevel;
+};
+
 const typeormIsolationLevels = {
   readUncommitted: 'READ UNCOMMITTED',
   readCommitted: 'READ COMMITTED',
