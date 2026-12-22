@@ -14,7 +14,15 @@
         }
       },
       "style": {
-        "noNestedTernary": "error"
+        "noNestedTernary": "error",
+        "noRestrictedImports": {
+          "level": "error",
+          "options": {
+            "patterns": [
+              { "group": ["@nestjs/*"], "message": "Only src/nest may depend on NestJS." }
+            ]
+          }
+        }
       },
       "nursery": {
         "noFloatingPromises": "error",
@@ -22,5 +30,17 @@
       }
     }
   },
+  "overrides": [
+    {
+      "includes": ["src/nest/**", "integration/nest/**"],
+      "javascript": { "parser": { "unsafeParameterDecoratorsEnabled": true } },
+      "linter": {
+        "rules": {
+          "style": { "noRestrictedImports": "off" },
+          "complexity": { "noStaticOnlyClass": "off" }
+        }
+      }
+    }
+  ],
   "assist": { "actions": { "source": { "organizeImports": "on" } } }
 }

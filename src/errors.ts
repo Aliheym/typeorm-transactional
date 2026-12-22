@@ -15,7 +15,7 @@ export class TransactionalNotEnabledError extends TransactionalError {
 
   constructor() {
     super(
-      'No DataSource has transactions enabled, so this call would run without a transaction. Call enableTransactional(dataSource) when the app starts.',
+      'No DataSource has transactions enabled, so this call would run without a transaction. Call enableTransactional(dataSource) when the app starts, or import TransactionalModule.forRoot() in NestJS.',
     );
   }
 }
@@ -29,7 +29,7 @@ export class UnknownDataSourceError extends TransactionalError {
   ) {
     const registeredList = registered.map((name) => `'${name}'`).join(', ') || 'none';
     super(
-      `The DataSource ${requested} does not have transactions enabled (enabled: ${registeredList}). Call enableTransactional(dataSource, { name }) when the app starts.`,
+      `The DataSource ${requested} does not have transactions enabled (enabled: ${registeredList}). Call enableTransactional(dataSource, { name }) when the app starts, or list it in TransactionalModule.forRoot({ dataSources }) in NestJS.`,
     );
   }
 }
