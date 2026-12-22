@@ -7,7 +7,7 @@ import type { SavepointLayer } from './savepoint-layer';
 import type { Transaction } from './transaction';
 
 interface ScopeBase {
-  readonly outer: Scope | undefined;
+  outer: Scope | undefined;
   readonly dataSource: DataSource | undefined;
 }
 
@@ -109,6 +109,19 @@ export const savepointLayersFor = (
   }
 
   return layers;
+};
+
+const isInsideOpenTransaction = (scope: Scope | undefined) => {
+  for (let current = scope; current; current = current.outer) {
+    if (current.kind === 'transaction' && !current.transaction.isReleased) return true;
+  }
+
+  return false;
+};
+
+// Without this, a job that schedules its next run from inside its own call keeps every earlier run in memory.
+export const detachFromFinishedScopes = (scope: Scope) => {
+  if (!isInsideOpenTransaction(scope.outer)) scope.outer = undefined;
 };
 
 const isUnusedWrapper = (scope: TransactionScope) =>

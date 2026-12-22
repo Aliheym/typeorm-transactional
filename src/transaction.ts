@@ -59,6 +59,10 @@ export class Transaction implements RollbackUnit {
     return this.finished;
   }
 
+  get isReleased() {
+    return this.finished && !this.holdsAnyConnection;
+  }
+
   get transaction() {
     return this;
   }
@@ -99,6 +103,10 @@ export class Transaction implements RollbackUnit {
     const [connection] = this.connections.values();
 
     return connection?.details;
+  }
+
+  private get holdsAnyConnection() {
+    return [...this.connections.values()].some(({ holdsConnection }) => holdsConnection);
   }
 
   holdsConnectionOn(dataSource: DataSource) {
