@@ -1,0 +1,16 @@
+name: weekly
+
+# GitHub only runs schedules from the default branch, so main starts the weekly checks of next.
+on:
+  schedule:
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  next:
+    uses: Aliheym/typeorm-transactional/.github/workflows/weekly.yml@next
+    with:
+      ref: next
