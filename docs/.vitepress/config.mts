@@ -1,4 +1,5 @@
 import { defineConfig } from 'vitepress';
+import llmstxt from 'vitepress-plugin-llms';
 
 const repository = 'https://github.com/Aliheym/typeorm-transactional';
 
@@ -8,6 +9,15 @@ export default defineConfig({
     'Transactions for your existing TypeORM code, with no transaction object to pass around',
   base: '/typeorm-transactional/',
   cleanUrls: true,
+  vite: {
+    plugins: [
+      llmstxt({
+        domain: 'https://aliheym.github.io',
+        excludeIndexPage: false,
+        injectLLMHint: false,
+      }),
+    ],
+  },
   themeConfig: {
     search: { provider: 'local' },
     socialLinks: [{ icon: 'github', link: repository }],
