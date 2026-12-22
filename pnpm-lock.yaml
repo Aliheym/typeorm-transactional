@@ -234,8 +234,8 @@ importers:
         specifier: 0.3.31
         version: 0.3.31(better-sqlite3@13.2.0)(mysql2@3.27.0(@types/node@22.20.8))(pg-query-stream@4.17.1(pg@8.23.1))(pg@8.23.1)(sqlite3@6.0.1)(supports-color@7.2.0)
       typeorm-transactional-0.6:
-        specifier: npm:typeorm-transactional@0.6.0
-        version: typeorm-transactional@0.6.0(reflect-metadata@0.2.2)(typeorm@0.3.31(better-sqlite3@13.2.0)(mysql2@3.27.0(@types/node@22.20.8))(pg-query-stream@4.17.1(pg@8.23.1))(pg@8.23.1)(sqlite3@6.0.1)(supports-color@7.2.0))
+        specifier: npm:typeorm-transactional@0.6.1
+        version: typeorm-transactional@0.6.1(reflect-metadata@0.2.2)(typeorm@0.3.31(better-sqlite3@13.2.0)(mysql2@3.27.0(@types/node@22.20.8))(pg-query-stream@4.17.1(pg@8.23.1))(pg@8.23.1)(sqlite3@6.0.1)(supports-color@7.2.0))
       typescript:
         specifier: 7.1.2
         version: 7.1.2
@@ -2041,8 +2041,8 @@ packages:
     resolution: {integrity: sha512-nAYYwfY3qnzX30IkA6AQZjVbtK6duGontcQm1WSG1MD94YLqK0515GNApXkoxKOWMusVssAHWLh9SeaoefYFGw==}
     engines: {node: '>= 0.4'}
 
-  typeorm-transactional@0.6.0:
-    resolution: {integrity: sha512-xuNCKgdzTgoEsJccE7kb37kb9caMut3e9bCB6TW2H3jKSp4241UDOV9qel916/D/RXEeR1xUNAY4nQdhXhsv8Q==}
+  typeorm-transactional@0.6.1:
+    resolution: {integrity: sha512-hAyjKrfHr9gHxL/B6FFzSEgCacVAfnu3KAsuq77sc0k3hpGBdDSUgKKwqqr8uiUqMQf4naspqmTv4t9ZrjItHw==}
     engines: {node: '>=18'}
     peerDependencies:
       reflect-metadata: ^0.1.12 || ^0.2.0
@@ -4020,7 +4020,7 @@ snapshots:
       es-errors: 1.3.0
       is-typed-array: 1.1.15
 
-  typeorm-transactional@0.6.0(reflect-metadata@0.2.2)(typeorm@0.3.31(better-sqlite3@13.2.0)(mysql2@3.27.0(@types/node@22.20.8))(pg-query-stream@4.17.1(pg@8.23.1))(pg@8.23.1)(sqlite3@6.0.1)(supports-color@7.2.0)):
+  typeorm-transactional@0.6.1(reflect-metadata@0.2.2)(typeorm@0.3.31(better-sqlite3@13.2.0)(mysql2@3.27.0(@types/node@22.20.8))(pg-query-stream@4.17.1(pg@8.23.1))(pg@8.23.1)(sqlite3@6.0.1)(supports-color@7.2.0)):
     dependencies:
       '@types/cls-hooked': 4.3.9
       cls-hooked: 4.2.2
