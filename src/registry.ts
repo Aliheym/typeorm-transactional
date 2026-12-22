@@ -63,6 +63,8 @@ export const describeDataSource = (dataSource: DataSource) => {
   return `DataSource '${registration.name}'`;
 };
 
+export const nameOf = (dataSource: DataSource) => registrationOf(dataSource)?.name;
+
 const dataSourcesNamed = (name: string) =>
   [...registrations.entries()]
     .filter(([, registration]) => registration.name === name)
