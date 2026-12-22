@@ -20,23 +20,38 @@ export const getTransactionalContextHook = (): EventEmitter => {
   return emitter;
 };
 
+const raiseAsUncaughtException = (error: unknown) =>
+  queueMicrotask(() => {
+    throw error;
+  });
+
+const callEveryListener = (hook: EventEmitter, event: string, ...args: unknown[]) => {
+  for (const listener of hook.listeners(event)) {
+    try {
+      listener.apply(hook, args);
+    } catch (error) {
+      raiseAsUncaughtException(error);
+    }
+  }
+};
+
 export const runAndTriggerHooks = async (hook: EventEmitter, cb: () => unknown) => {
   try {
     const result = await Promise.resolve(cb());
 
     setImmediate(() => {
-      hook.emit('commit');
+      callEveryListener(hook, 'commit');
 
-      hook.emit('end', undefined);
+      callEveryListener(hook, 'end', undefined);
       hook.removeAllListeners();
     });
 
     return result;
   } catch (err) {
     setImmediate(() => {
-      hook.emit('rollback', err);
+      callEveryListener(hook, 'rollback', err);
 
-      hook.emit('end', err);
+      callEveryListener(hook, 'end', err);
       hook.removeAllListeners();
     });
 
