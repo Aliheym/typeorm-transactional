@@ -21,6 +21,15 @@ export default defineConfig({
           { text: 'NestJS', link: '/nestjs' },
         ],
       },
+      {
+        text: 'Guides',
+        items: [
+          { text: 'Ways to start a transaction', link: '/ways-to-start' },
+          { text: 'Propagation', link: '/propagation' },
+          { text: 'Isolation and read-only', link: '/isolation' },
+          { text: 'Errors and rollback', link: '/errors-and-rollback' },
+        ],
+      },
     ],
   },
 });
