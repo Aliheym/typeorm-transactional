@@ -2,6 +2,7 @@ packages:
   - integration/*
 allowBuilds:
   '@nestjs/core': false
+  esbuild: false
   sqlite3: true
 minimumReleaseAgeExclude:
   - typeorm-transactional@0.6.1
