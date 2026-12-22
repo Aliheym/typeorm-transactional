@@ -131,6 +131,8 @@ const describeCall = (callName: string | undefined) =>
 const unexpectedRollbackMessages = {
   failedCall: (callName) =>
     `The transaction was rolled back because ${describeCall(callName)} inside it failed and its error was caught. To carry on after an inner failure, give the inner call propagation 'nested', list the error in noRollbackFor, or mark a read-only inner call with readOnly: true.`,
+  requestedByJoinedCall: () =>
+    'The transaction was rolled back because a call that joined it used currentTransaction().setRollbackOnly(). To roll back without an error, call setRollbackOnly() in the call that started the transaction.',
   failedStatement: () =>
     "The transaction was rolled back because a statement inside it failed and its error was caught: the database had already aborted the transaction, so it could not commit. To carry on after a failed statement, run it in a call with propagation 'nested'.",
   endedByDatabase: () =>

@@ -6,6 +6,7 @@ import { afterHooksRunner } from './after-hooks';
 import { currentScope, runInScope } from './context';
 import { publishRetry } from './diagnostics';
 import {
+  RollbackRequestedError,
   TransactionNotAllowedError,
   TransactionRequiredError,
   UnexpectedRollbackError,
@@ -87,7 +88,8 @@ const withRollbackOnly = <T>(result: Ending<T>, unit: RollbackUnit): Ending<T> =
   if (keepsResult) return result;
 
   const { cause, failedCall } = rollbackOnly;
-  return { failed: true, error: new UnexpectedRollbackError(cause, 'failedCall', failedCall) };
+  const reason = cause instanceof RollbackRequestedError ? 'requestedByJoinedCall' : 'failedCall';
+  return { failed: true, error: new UnexpectedRollbackError(cause, reason, failedCall) };
 };
 
 const outcomeAfter = <T>(
