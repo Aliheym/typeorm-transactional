@@ -1,8 +1,10 @@
 import type { DataSource } from 'typeorm';
 
-const versions = ['0.6', '1.0'] as const;
+const subjects = ['0.6', '1.0', 'compat'] as const;
 
-export type Version = (typeof versions)[number];
+export type SubjectName = (typeof subjects)[number];
+
+export type Version = Exclude<SubjectName, 'compat'>;
 
 export type Propagation =
   'required' | 'requiresNew' | 'nested' | 'supports' | 'mandatory' | 'never' | 'notSupported';
@@ -31,7 +33,7 @@ export interface CurrentTransaction {
 }
 
 export interface Subject {
-  version: Version;
+  name: SubjectName;
   pendingCases?: ReadonlySet<string>;
   TransactionalError: abstract new (...args: never[]) => Error;
   enableTransactional(dataSource: DataSource, name: string, options?: SetupOptions): void;
@@ -45,15 +47,21 @@ export interface Subject {
   currentTransaction(dataSource?: string): CurrentTransaction | undefined;
 }
 
-const version = (process.env.TEST_SUBJECT ?? '0.6') as Version;
-if (!versions.includes(version)) {
-  throw new Error(`TEST_SUBJECT must be one of ${versions.join(', ')}, got "${version}"`);
+const name = (process.env.TEST_SUBJECT ?? '0.6') as SubjectName;
+if (!subjects.includes(name)) {
+  throw new Error(`TEST_SUBJECT must be one of ${subjects.join(', ')}, got "${name}"`);
 }
 
-export const subject: Subject = (await import(`./subjects/${version}.ts`)).subject;
+export const subject: Subject = (await import(`./subjects/${name}.ts`)).subject;
 
-export const byVersion = <T>(values: Record<Version, T>): T => values[subject.version];
+let expectedVersion: Version = name === '1.0' ? '1.0' : '0.6';
+
+export const expectVersion = (version: Version) => {
+  expectedVersion = version;
+};
+
+export const byVersion = <T>(values: Record<Version, T>): T => values[expectedVersion];
 
 export const forVersion = async (actions: Record<Version, () => unknown>) => {
-  await actions[subject.version]();
+  await byVersion(actions)();
 };

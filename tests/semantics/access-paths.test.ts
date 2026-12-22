@@ -14,7 +14,7 @@ const { runInTransaction } = subject;
 
 const { default: ledger, second } = useLedgers('default', 'second');
 
-const joinsOnlyIn10 = byVersion({ '0.6': false, '1.0': true });
+const joinsOnlyIn10 = () => byVersion({ '0.6': false, '1.0': true });
 
 const rolledBackWith = async (label: string, write: () => Promise<unknown>) => {
   await expectToAbort(write);
@@ -70,13 +70,13 @@ describe('ways of reaching the database inside a transaction', () => {
   scenario(
     'A08',
     'an EntityManager captured before the transaction',
-    change('§5', '0.6 does not join it; 1.0 joins, like a boot-time repository'),
+    change('§5', '0.6 does not join it; 1.0 joins, like a boot-time repository', { compat: '1.0' }),
     async () => {
       const bootTimeManager = ledger.dataSource.manager;
 
       const write = () => bootTimeManager.insert('Entry', { label: 'a' });
 
-      expect(await rolledBackWith('a', write)).toBe(joinsOnlyIn10);
+      expect(await rolledBackWith('a', write)).toBe(joinsOnlyIn10());
     },
   );
 
@@ -86,12 +86,13 @@ describe('ways of reaching the database inside a transaction', () => {
     change(
       '§5',
       '0.6 runs a separate transaction that survives the outer rollback; 1.0 makes it a savepoint',
+      { compat: '1.0' },
     ),
     async () => {
       const write = () =>
         ledger.dataSource.transaction((manager) => manager.insert('Entry', { label: 'a' }));
 
-      expect(await rolledBackWith('a', write)).toBe(joinsOnlyIn10);
+      expect(await rolledBackWith('a', write)).toBe(joinsOnlyIn10());
     },
   );
 
@@ -112,7 +113,9 @@ describe('ways of reaching the database inside a transaction', () => {
   scenario(
     'A11',
     'a QueryRunner created by user code inside the transaction',
-    change('§5', '0.6 gives it its own connection; 1.0 returns the transaction runner'),
+    change('§5', '0.6 gives it its own connection; 1.0 returns the transaction runner', {
+      compat: '1.0',
+    }),
     async () => {
       const write = async () => {
         const queryRunner = ledger.dataSource.createQueryRunner();
@@ -123,7 +126,7 @@ describe('ways of reaching the database inside a transaction', () => {
         }
       };
 
-      expect(await rolledBackWith('a', write)).toBe(joinsOnlyIn10);
+      expect(await rolledBackWith('a', write)).toBe(joinsOnlyIn10());
     },
   );
 
@@ -133,6 +136,7 @@ describe('ways of reaching the database inside a transaction', () => {
     change(
       '§5',
       '0.6 commits it separately; 1.0 makes it a savepoint that rolls back with the outer',
+      { compat: '1.0' },
     ),
     async () => {
       const write = async () => {
@@ -146,7 +150,7 @@ describe('ways of reaching the database inside a transaction', () => {
         }
       };
 
-      expect(await rolledBackWith('a', write)).toBe(joinsOnlyIn10);
+      expect(await rolledBackWith('a', write)).toBe(joinsOnlyIn10());
     },
   );
 

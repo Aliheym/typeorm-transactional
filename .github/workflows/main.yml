@@ -86,12 +86,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        subject: ['0.6', '1.0']
+        subject: ['0.6', '1.0', 'compat']
         database: [postgres]
         typeorm: ['0.3.10', '^0.3', '^1']
         storageDriver: ['ASYNC_LOCAL_STORAGE', 'CLS_HOOKED']
         exclude:
           - subject: '1.0'
+            storageDriver: CLS_HOOKED
+          - subject: compat
             storageDriver: CLS_HOOKED
         include:
           - subject: '1.0'
@@ -117,6 +119,14 @@ jobs:
           - subject: '1.0'
             database: better-sqlite3
             typeorm: '^1'
+            storageDriver: ASYNC_LOCAL_STORAGE
+          - subject: compat
+            database: mysql
+            typeorm: '^0.3'
+            storageDriver: ASYNC_LOCAL_STORAGE
+          - subject: compat
+            database: better-sqlite3
+            typeorm: '^0.3'
             storageDriver: ASYNC_LOCAL_STORAGE
           # TypeORM 1.x dropped the sqlite3 driver.
           - subject: '1.0'

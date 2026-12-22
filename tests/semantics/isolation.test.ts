@@ -70,6 +70,7 @@ describe('isolation levels', () => {
     change(
       '§6',
       '0.6 applies it (own transaction); 1.0 rejects, since a savepoint cannot change isolation',
+      { compat: '1.0' },
     ),
     async () => {
       const outcome = runInTransaction(() =>

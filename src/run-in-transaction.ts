@@ -20,19 +20,23 @@ import { type RollbackUnit, rollsBackOn } from './rollback-unit';
 import { SavepointLayer } from './savepoint-layer';
 import { liveUnitOn, type Scope } from './scope';
 import { holdForFlush } from './testing-mode';
+import type { Tolerances } from './tolerances';
 import { type Outcome, settingsForCall, Transaction } from './transaction';
 import { assertValidOptions } from './validate-options';
 
 const ignore = () => {};
 
-type Work<T> = () => T | PromiseLike<T>;
+export type Work<T> = () => T | PromiseLike<T>;
 
 interface Call<T> {
   fn: Work<T>;
   options: TransactionOptions;
+  tolerances: Tolerances;
   outer: Scope | undefined;
   dataSource: DataSource | undefined;
 }
+
+type CallRules = Pick<Call<unknown>, 'options' | 'tolerances'>;
 
 type Ending<T> = { failed: false; value: T } | { failed: true; error: unknown };
 
@@ -50,12 +54,24 @@ const failsTransaction = (error: unknown, options: TransactionOptions, transacti
 const marksRollbackOnly = (error: unknown, options: TransactionOptions, unit: RollbackUnit) =>
   !options.readOnly && failsTransaction(error, options, unit.transaction);
 
-const markRollbackOnlyIfItFails = (
+const markRollbackOnlyUnlessTolerated = (
   error: unknown,
-  options: TransactionOptions,
+  { caughtFailure }: Tolerances,
   unit: RollbackUnit,
 ) => {
-  if (marksRollbackOnly(error, options, unit)) unit.markRollbackOnly(error);
+  if (!caughtFailure) return unit.markRollbackOnly(error);
+
+  unit.hooks.addAfter({ phase: 'commit', run: caughtFailure, background: false });
+};
+
+const markRollbackOnlyIfItFails = (
+  error: unknown,
+  { options, tolerances }: CallRules,
+  unit: RollbackUnit,
+) => {
+  if (!marksRollbackOnly(error, options, unit)) return;
+
+  markRollbackOnlyUnlessTolerated(error, tolerances, unit);
 };
 
 const withRollbackOnly = <T>(result: Ending<T>, unit: RollbackUnit): Ending<T> => {
@@ -86,9 +102,13 @@ const withCause = (error: unknown, cause: unknown) => {
   return error;
 };
 
-const assertCanJoin = (options: TransactionOptions, unit: RollbackUnit) => {
-  unit.transaction.assertNotFinished();
-  assertJoinableIsolation(options.isolationLevel, unit.transaction);
+const assertCanJoin = (
+  { isolationLevel }: TransactionOptions,
+  { transaction }: RollbackUnit,
+  { isolationMismatch }: Tolerances = {},
+) => {
+  transaction.assertNotFinished();
+  assertJoinableIsolation(isolationLevel, transaction, isolationMismatch);
 };
 
 const reportHookError: HookErrorHandler = (error) => {
@@ -172,13 +192,13 @@ const runSuspended = async <T>({ fn, options, outer, dataSource }: Call<T>) => {
 };
 
 const runJoined = async <T>(call: Call<T>, unit: RollbackUnit) => {
-  const { fn, options, outer, dataSource } = call;
-  assertCanJoin(options, unit);
+  const { fn, options, tolerances, outer, dataSource } = call;
+  assertCanJoin(options, unit, tolerances);
 
   try {
     return await runInScope({ kind: 'joined', outer, dataSource, unit }, fn);
   } catch (error) {
-    markRollbackOnlyIfItFails(error, options, unit);
+    markRollbackOnlyIfItFails(error, call, unit);
 
     throw error;
   }
@@ -216,7 +236,7 @@ const runNested = async <T>(call: Call<T>, parent: RollbackUnit) => {
 
 const finishAsParticipant = async <T>(
   transaction: Transaction,
-  options: TransactionOptions,
+  rules: CallRules,
   result: Ending<T>,
   participant: RollbackUnit,
 ) => {
@@ -224,7 +244,7 @@ const finishAsParticipant = async <T>(
   participant.hooks.adopt(transaction.hooks);
 
   if (result.failed) {
-    markRollbackOnlyIfItFails(result.error, options, participant);
+    markRollbackOnlyIfItFails(result.error, rules, participant);
 
     throw result.error;
   }
@@ -249,7 +269,9 @@ const commitOrMarkParticipant = async <T>(
 
     return { ending, completion: { status: 'committed' } };
   } catch (commitError) {
-    participant?.markRollbackOnly(commitError);
+    if (participant) {
+      markRollbackOnlyUnlessTolerated(commitError, transaction.tolerances, participant);
+    }
 
     const error = withCause(commitError, errorOf(ending));
     return { ending: { failed: true, error }, completion: { status: 'rolledBack', error } };
@@ -258,30 +280,30 @@ const commitOrMarkParticipant = async <T>(
 
 const endOwnTransaction = async <T>(
   transaction: Transaction,
-  options: TransactionOptions,
+  rules: CallRules,
   ending: Ending<T>,
   participant: RollbackUnit | undefined,
 ): Promise<EndedTransaction<T>> => {
-  const outcome = outcomeAfter(ending, options, transaction);
+  const outcome = outcomeAfter(ending, rules.options, transaction);
 
   if (outcome === 'commit') return commitOrMarkParticipant(transaction, ending, participant);
 
   await transaction.finish('rollback').catch(ignore);
 
-  if (participant && ending.failed) markRollbackOnlyIfItFails(ending.error, options, participant);
+  if (participant && ending.failed) markRollbackOnlyIfItFails(ending.error, rules, participant);
 
   return { ending, completion: rolledBackCompletion(ending) };
 };
 
 const finishOwnTransaction = async <T>(
-  options: TransactionOptions,
+  rules: CallRules,
   scope: Scope,
   transaction: Transaction,
   result: Ending<T>,
   participant: RollbackUnit | undefined,
 ) => {
   const committable = withRollbackOnly(result, transaction);
-  const willCommit = outcomeAfter(committable, options, transaction) === 'commit';
+  const willCommit = outcomeAfter(committable, rules.options, transaction) === 'commit';
   const afterBeforeCommit = await runBeforeCommitHooks(
     committable,
     willCommit,
@@ -291,7 +313,7 @@ const finishOwnTransaction = async <T>(
   );
   const ending = withRollbackOnly(afterBeforeCommit, transaction);
 
-  const ended = await endOwnTransaction(transaction, options, ending, participant);
+  const ended = await endOwnTransaction(transaction, rules, ending, participant);
   const settingsOf = () => transaction.settings;
   await runAfterHooksWithoutScope(transaction.hooks, ended.completion, settingsOf);
 
@@ -299,8 +321,8 @@ const finishOwnTransaction = async <T>(
 };
 
 const runInOwnTransaction = async <T>(call: Call<T>, participant?: RollbackUnit) => {
-  const { fn, options, outer, dataSource } = call;
-  const transaction = new Transaction(options, dataSource);
+  const { fn, options, tolerances, outer, dataSource } = call;
+  const transaction = new Transaction(options, dataSource, tolerances);
   const scope: Scope = {
     kind: 'transaction',
     outer,
@@ -313,10 +335,10 @@ const runInOwnTransaction = async <T>(call: Call<T>, participant?: RollbackUnit)
 
   const usedOnlyOuterTransactions = participant !== undefined && !transaction.hasConnections;
   if (usedOnlyOuterTransactions) {
-    return finishAsParticipant(transaction, options, result, participant);
+    return finishAsParticipant(transaction, call, result, participant);
   }
 
-  return finishOwnTransaction(options, scope, transaction, result, participant);
+  return finishOwnTransaction(call, scope, transaction, result, participant);
 };
 
 const joinsUnclaimedOuter = (dataSource: DataSource | undefined, propagation: Propagation) =>
@@ -330,13 +352,15 @@ const resolveOptionalDataSource = (options: TransactionOptions) => {
   return resolveDataSource(options.dataSource);
 };
 
-const assertIsolationOnTheOnlyDataSource = (options: TransactionOptions, outer: RollbackUnit) => {
+const assertIsolationOnTheOnlyDataSource = (
+  { options, tolerances }: CallRules,
+  { transaction }: RollbackUnit,
+) => {
   const onlyDataSource = soleImplicitDataSource();
   if (!onlyDataSource) return;
 
-  const { transaction } = outer;
   if (transaction.dataSource === onlyDataSource) {
-    assertJoinableIsolation(options.isolationLevel, transaction);
+    assertJoinableIsolation(options.isolationLevel, transaction, tolerances.isolationMismatch);
   }
 };
 
@@ -346,7 +370,7 @@ const runRequired = <T>(call: Call<T>, active: RollbackUnit | undefined) => {
   const isNamed = call.dataSource !== undefined;
   if (isNamed) return runJoined(call, active);
 
-  assertIsolationOnTheOnlyDataSource(call.options, active);
+  assertIsolationOnTheOnlyDataSource(call, active);
 
   return runInOwnTransaction(call, active);
 };
@@ -375,16 +399,17 @@ const runNestedOrOwn = <T>(call: Call<T>, active: RollbackUnit | undefined) => {
   return runInOwnTransaction(call);
 };
 
-export const runInTransaction = async <T>(
+export const runTolerating = async <T>(
+  tolerances: Tolerances,
   fn: Work<T>,
-  options: TransactionOptions = {},
+  options: TransactionOptions,
 ): Promise<T> => {
   assertAnyDataSourceEnabled();
   assertValidOptions(options);
 
   const outer = currentScope();
   const dataSource = resolveOptionalDataSource(options);
-  const call: Call<T> = { fn, options, outer, dataSource };
+  const call: Call<T> = { fn, options, tolerances, outer, dataSource };
   const propagation = options.propagation ?? 'required';
   const active = liveUnitOn(outer, dataSource, joinsUnclaimedOuter(dataSource, propagation));
 
@@ -405,3 +430,6 @@ export const runInTransaction = async <T>(
       return runNestedOrOwn(call, active);
   }
 };
+
+export const runInTransaction = <T>(fn: Work<T>, options: TransactionOptions = {}): Promise<T> =>
+  runTolerating({}, fn, options);

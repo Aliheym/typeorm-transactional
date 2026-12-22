@@ -103,6 +103,7 @@ describe('concurrent transactions', () => {
     change(
       '§6',
       '0.6 runs them as independent transactions; 1.0 rejects a parallel sibling with a TransactionalError',
+      { compat: '1.0' },
     ),
     async () => {
       const outcomes = await runSiblings('nested');

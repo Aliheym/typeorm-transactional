@@ -1,20 +1,29 @@
 import { it } from 'vitest';
 
 import { type DatabaseTrait, database, databaseHas } from './database';
-import { subject } from './subject';
+import { expectVersion, subject, type Version } from './subject';
 
 type Intent =
   | { kind: 'same' }
-  | { kind: 'change'; section: string; outcome: string }
+  | { kind: 'change'; section: string; outcome: string; compat: Version }
   | { kind: 'added'; section: string }
   | { kind: 'open'; question: string };
 
 export const same: Intent = { kind: 'same' };
 
-export const change = (section: string, outcome: string): Intent => ({
+interface ChangeOptions {
+  compat?: Version;
+}
+
+export const change = (
+  section: string,
+  outcome: string,
+  { compat = '0.6' }: ChangeOptions = {},
+): Intent => ({
   kind: 'change',
   section,
   outcome,
+  compat,
 });
 
 export const added = (section: string): Intent => ({ kind: 'added', section });
@@ -26,7 +35,7 @@ const describeIntent = (intent: Intent) => {
     case 'same':
       return '1.0: same';
     case 'change':
-      return `1.0: change ${intent.section}: ${intent.outcome}`;
+      return `1.0: change ${intent.section}: ${intent.outcome} | compat: as ${intent.compat}`;
     case 'added':
       return `1.0: added ${intent.section}`;
     case 'open':
@@ -35,7 +44,13 @@ const describeIntent = (intent: Intent) => {
 };
 
 const appliesToSubject = (intent: Intent) =>
-  subject.version === '0.6' ? intent.kind !== 'added' : intent.kind !== 'open';
+  subject.name === '1.0' ? intent.kind !== 'open' : intent.kind !== 'added';
+
+const expectedVersionFor = (intent: Intent): Version => {
+  if (subject.name !== 'compat') return subject.name;
+
+  return intent.kind === 'change' ? intent.compat : '0.6';
+};
 
 const isListed = (id: string, cases: ReadonlySet<string> | undefined) => {
   if (!cases) return false;
@@ -75,9 +90,16 @@ export const scenario = (
   intent: Intent,
   body: () => Promise<void>,
   options: ScenarioOptions = {},
-) =>
+) => {
+  const name = `[${id}] ${title} | ${describeIntent(intent)}${describeDatabaseCondition(options)}`;
+
   testFor(
     id,
     intent,
     options,
-  )(`[${id}] ${title} | ${describeIntent(intent)}${describeDatabaseCondition(options)}`, body);
+  )(name, async () => {
+    expectVersion(expectedVersionFor(intent));
+
+    await body();
+  });
+};
