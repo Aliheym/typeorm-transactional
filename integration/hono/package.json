@@ -1,0 +1,12 @@
+{
+  "name": "integration-hono",
+  "private": true,
+  "dependencies": {
+    "@hono/node-server": "^2.1.13",
+    "hono": "^5.0.4",
+    "pg": "^8.23.1",
+    "pg-query-stream": "^4.17.1",
+    "reflect-metadata": "^0.2.2",
+    "typeorm": "^1.1.4"
+  }
+}

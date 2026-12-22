@@ -1,0 +1,11 @@
+{
+  "name": "integration-bullmq",
+  "private": true,
+  "dependencies": {
+    "bullmq": "^6.9.0",
+    "ioredis": "^6.2.0",
+    "pg": "^8.23.1",
+    "reflect-metadata": "^0.2.2",
+    "typeorm": "^1.1.4"
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "name": "integration-elysia",
+  "private": true,
+  "dependencies": {
+    "elysia": "^1.4.34",
+    "pg": "^8.23.1",
+    "pg-query-stream": "^4.17.1",
+    "reflect-metadata": "^0.2.2",
+    "typeorm": "^1.1.4"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.5.0"
+  }
+}

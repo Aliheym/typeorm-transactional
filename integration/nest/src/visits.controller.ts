@@ -1,4 +1,5 @@
-import { Body, Controller, HttpException, Inject, Post } from '@nestjs/common';
+import { PassThrough } from 'node:stream';
+import { Body, Controller, Get, HttpException, Inject, Post, StreamableFile } from '@nestjs/common';
 import { Transactional } from 'typeorm-transactional';
 
 import { RequestVisitsService } from './request-visits.service';
@@ -38,5 +39,13 @@ export class VisitsController {
     await this.visits.record(page);
 
     throw new HttpException('rejected', 409);
+  }
+
+  @Get('export')
+  export() {
+    const lines = new PassThrough();
+    this.visits.exportTo(lines).catch((error) => lines.destroy(error));
+
+    return new StreamableFile(lines, { type: 'text/plain' });
   }
 }
