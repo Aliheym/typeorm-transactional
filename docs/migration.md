@@ -42,7 +42,9 @@ That's the whole step. `/compat` has the functions you know from 0.x, but runs t
 <<< @/examples/migration/compat.ts#example{1,2 ts} [orders.ts]
 :::
 
-If your tests mock the library with `jest.mock('typeorm-transactional', ...)`, change the path there too.
+Then search the whole project for `typeorm-transactional`, including tests and shared test helpers. The name also hides in `require()`, `import()`, `jest.mock()` and `jest.requireActual()`. Change it there too: if one file stays on the old path, you get two different APIs in one app.
+
+Do you import from inside the package, such as `typeorm-transactional/dist/...`? That no longer works. Everything `/compat` has comes from `typeorm-transactional/compat`.
 
 ### What changes right away
 
@@ -59,9 +61,24 @@ If your tests mock the library with `jest.mock('typeorm-transactional', ...)`, c
 
 That's usually what you wanted all along. If a query must stay outside, put it in a `REQUIRES_NEW` or `NOT_SUPPORTED` call.
 
+**Every `dataSource.transaction()` inside a call needs an `await`.** In 0.x it was a separate transaction, so nobody noticed when you didn't wait for it. Now it's a part of your call, and the call fails if it returns first. Add the `await`, or give that work a transaction of its own:
+
+```ts
+void dataSource.transaction((manager) => saveHistory(manager)); // [!code --]
+void runInTransaction(() => saveHistory(dataSource.manager), { // [!code ++]
+  propagation: Propagation.REQUIRES_NEW, // [!code ++]
+}); // [!code ++]
+```
+
+**The library no longer calls `dataSource.transaction()`.** 0.x started its transactions with it. If you wrapped that method, to log or to queue transactions, your wrapper doesn't see `@Transactional()` calls anymore. The same goes for tests that spy on it.
+
 **`cls-hooked` is gone.** The library always uses `AsyncLocalStorage`, and `storageDriver` does nothing.
 
 **On SQLite**, `REQUIRES_NEW` and `NOT_SUPPORTED` are rejected inside a transaction, because there is only [one connection](./databases.md#sqlite).
+
+::: warning Your own queue for SQLite
+Some apps put `dataSource.transaction()` in a queue, so that transactions don't mix on SQLite. Remove that queue in this step. The library has its own now, and two queues can end up waiting for each other forever.
+:::
 
 **On MySQL**, a deadlock that you catch no longer looks like success. The call rejects, because MySQL has already rolled everything back.
 
@@ -139,6 +156,15 @@ Your five switches live in that call. If you remove it while some files still us
 
 `runInTransaction`, `wrapInTransaction` and `@Transactional()` keep their names.
 
+`addTransactionalDataSource` gave you the DataSource back. `enableTransactional` returns nothing, so put it on a line of its own:
+
+```ts
+return addTransactionalDataSource(new DataSource(options)); // [!code --]
+const dataSource = new DataSource(options); // [!code ++]
+enableTransactional(dataSource); // [!code ++]
+return dataSource; // [!code ++]
+```
+
 Watch out for `afterCompletion`. The old hook got the error, or nothing. The new one gets an object with a `status`, and the `error` if there was one:
 
 ```ts
@@ -171,7 +197,9 @@ If your `dataSourceFactory` is only there for this library, remove it too, and i
 export class AppModule {}
 ```
 
-`TransactionalModule` comes from `typeorm-transactional/nest`. If you have several databases, [list their names](./nestjs.md#using-more-than-one-database).
+`TransactionalModule` comes from `typeorm-transactional/nest`. If you have several databases, [list their names](./nestjs.md#using-more-than-one-database). When each of your modules connects its own database, each can have its own `TransactionalModule.forRoot()` with that one name.
+
+Does your factory do more, such as creating the database or adding a plugin? Then keep it, and only take `addTransactionalDataSource` out of it.
 
 ### In your tests
 
