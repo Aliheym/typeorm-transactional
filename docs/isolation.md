@@ -78,6 +78,8 @@ To change the level for all transactions, set it where you enable them:
 <<< @/examples/isolation/defaults.ts#example{ts} [data-source.ts]
 :::
 
+TypeORM 1.x also has an `isolationLevel` option on the DataSource itself. It works here too, and a level set as above, or on a call, wins over it.
+
 ## Joining with another level
 
 A transaction gets its level when it starts, and keeps it until the end. So what if a `readCommitted` transaction calls our `sellSafely`, which asks for `serializable`?

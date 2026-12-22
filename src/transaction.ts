@@ -1,7 +1,7 @@
 import type { DataSource, QueryRunner, ReplicationMode } from 'typeorm';
 
 import { TransactionConnection } from './connection';
-import { dialectOf } from './dialect';
+import { startingIsolationLevelOf } from './dialect';
 import { endEach } from './end-each';
 import { causeChainOf } from './error-causes';
 import { CrossDatabaseError, TransactionAlreadyFinishedError } from './errors';
@@ -86,7 +86,7 @@ export class Transaction implements RollbackUnit {
   isolationLevelOn(dataSource: DataSource): IsolationLevel | undefined {
     const explicitLevel = this.settingsFor(dataSource).isolationLevel;
 
-    return explicitLevel ?? dialectOf(dataSource).defaultIsolationLevel;
+    return explicitLevel ?? startingIsolationLevelOf(dataSource);
   }
 
   owns(queryRunner: QueryRunner) {
