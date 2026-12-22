@@ -105,6 +105,7 @@ export class TransactionConnection {
   holdsConnection = false;
   private ownLevel = 1;
   private firstFailedStatement: { error: unknown } | undefined;
+  private endedByDatabase: { error: unknown } | undefined;
   private endTurn = ignore;
 
   constructor(
@@ -153,22 +154,30 @@ export class TransactionConnection {
 
     this.openStreams.watch(stream, transactionDepthOf(this.runner));
     this.connectionLoss ??= watchConnectionLoss(this.runner);
-    if (!this.dialect.abortsOnFailedStatement) return;
+    if (!this.dialect.tracksFailedStatements) return;
 
-    stream.once('error', (error: unknown) => {
-      this.firstFailedStatement ??= { error };
-    });
+    stream.once('error', (error: unknown) => this.recordFailedStatement(error));
   }
 
   private runOnRunner(method: 'query' | 'stream', args: unknown[]) {
     const runOnRunner = this.runner[method] as AnyMethod;
     const result = runOnRunner.apply(this.runner, args) as Promise<unknown>;
-    if (!this.dialect.abortsOnFailedStatement) return result;
+    if (!this.dialect.tracksFailedStatements) return result;
 
     return result.catch((error: unknown) => {
-      this.firstFailedStatement ??= { error };
+      this.recordFailedStatement(error);
       throw error;
     });
+  }
+
+  private recordFailedStatement(error: unknown) {
+    if (this.dialect.abortsOnFailedStatement) this.firstFailedStatement ??= { error };
+    if (this.dialect.endsTransactionOnError?.(error)) this.endedByDatabase ??= { error };
+  }
+
+  private assertNotEndedByDatabase() {
+    const ended = this.endedByDatabase;
+    if (ended) throw new UnexpectedRollbackError(ended.error, 'endedByDatabase');
   }
 
   openSavepoint(view: QueryRunnerView, isolationLevel: TypeormIsolationLevel) {
@@ -232,6 +241,8 @@ export class TransactionConnection {
   }
 
   private async enter() {
+    this.assertNotEndedByDatabase();
+
     const layers = savepointLayersFor(currentScope(), this.transaction, this.dataSource);
     const outermostFirst = layers.reverse();
 
@@ -313,6 +324,7 @@ export class TransactionConnection {
     }
 
     try {
+      this.assertNotEndedByDatabase();
       this.assertSavepointsUsedInOrder();
       await this.assertNotAbortedByFailedStatement();
       await this.runner.commitTransaction();

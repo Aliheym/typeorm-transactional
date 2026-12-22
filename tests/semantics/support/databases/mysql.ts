@@ -34,6 +34,7 @@ const traits = new Set<DatabaseTrait>([
   'isolationStricterThanDefault',
   'enforcedReadOnly',
   'replication',
+  'rollsBackTransactionOnDeadlock',
 ]);
 
 export const mysql: TestDatabase = {

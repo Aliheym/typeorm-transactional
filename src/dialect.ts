@@ -47,6 +47,11 @@ const readOnlyStatementsByFamily: Record<Family, ReadOnlyStatements | undefined>
   other: undefined,
 };
 
+const mysqlDeadlockErrno = 1213;
+
+const isMysqlDeadlock = (error: unknown) =>
+  (error as { errno?: unknown } | undefined)?.errno === mysqlDeadlockErrno;
+
 const defaultIsolationLevelOf = (type: string, family: Family) => {
   if (type === 'cockroachdb') return 'serializable';
 
@@ -59,6 +64,8 @@ export interface Dialect {
   defaultIsolationLevel: IsolationLevel | undefined;
   sharesOneQueryRunner: boolean;
   abortsOnFailedStatement: boolean;
+  endsTransactionOnError: ((error: unknown) => boolean) | undefined;
+  tracksFailedStatements: boolean;
 }
 
 const dialects = new WeakMap<DataSource, Dialect>();
@@ -73,6 +80,8 @@ const describeDialect = (dataSource: DataSource): Dialect => {
     defaultIsolationLevel: defaultIsolationLevelOf(type, family),
     sharesOneQueryRunner: family === 'sqlite',
     abortsOnFailedStatement: family === 'postgres',
+    endsTransactionOnError: family === 'mysql' ? isMysqlDeadlock : undefined,
+    tracksFailedStatements: family === 'postgres' || family === 'mysql',
   };
 };
 
