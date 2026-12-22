@@ -128,6 +128,7 @@
     "typeorm-transactional-0.6": "npm:typeorm-transactional@0.6.1",
     "typescript": "7.1.2",
     "vitepress": "^1.6.4",
+    "vitepress-plugin-llms": "^1.15.0",
     "vitest": "^5.1.2"
   }
 }

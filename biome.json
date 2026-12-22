@@ -50,6 +50,10 @@
           "style": { "noRestrictedImports": "off", "useImportType": "off" }
         }
       }
+    },
+    {
+      "includes": ["docs/**/*.vue"],
+      "linter": { "rules": { "correctness": { "noUnusedVariables": "off" } } }
     }
   ],
   "assist": { "actions": { "source": { "organizeImports": "on" } } }
