@@ -283,27 +283,22 @@ describe('hook errors', () => {
     },
   );
 
-  scenario(
-    'H14',
-    'hooks registered after a throwing commit hook',
-    change('§7', '0.6 skips them; 1.0 runs every hook', { compat: '1.0' }),
-    async () => {
-      const { events, record } = createRecorder();
+  scenario('H14', 'hooks registered after a throwing commit hook still run', same, async () => {
+    const { events, record } = createRecorder();
 
-      await captureProcessErrors('uncaughtException', async () => {
-        await runInTransaction(async () => {
-          afterCommit(() => {
-            throw new Abort();
-          });
-          afterCommit(record('second commit hook'));
-          afterCompletion(record('complete'));
+    await captureProcessErrors('uncaughtException', async () => {
+      await runInTransaction(async () => {
+        afterCommit(() => {
+          throw new Abort();
         });
-        await hooksDrained();
+        afterCommit(record('second commit hook'));
+        afterCompletion(record('complete'));
       });
+      await hooksDrained();
+    });
 
-      expect(events).toEqual(byVersion({ '0.6': [], '1.0': ['second commit hook', 'complete'] }));
-    },
-  );
+    expect(events).toEqual(['second commit hook', 'complete']);
+  });
 
   scenario(
     'H24',
