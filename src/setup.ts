@@ -2,8 +2,9 @@ import type { DataSource } from 'typeorm';
 
 import { UnsupportedDataSourceError } from './errors';
 import type { EnableTransactionalOptions } from './options';
+import { replaceOwnProperty } from './own-property';
 import { assertNameFree, register, registrationOf, unregister } from './registry';
-import { installSeam, replaceOwnProperty } from './seam';
+import { installSeam } from './seam';
 import { assertValidOptions } from './validate-options';
 
 const defaultName = 'default';

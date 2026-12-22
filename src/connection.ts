@@ -133,6 +133,10 @@ export class TransactionConnection {
     return this.transaction.isFinished;
   }
 
+  get hasBegun() {
+    return this.began !== undefined;
+  }
+
   get lostToConflict() {
     const failed = this.endedByDatabase ?? this.firstFailedStatement;
 

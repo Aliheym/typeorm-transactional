@@ -39,6 +39,25 @@ describe('setup', () => {
     disableTransactional(enabled);
   });
 
+  it('keeps using an EntityManager method that was replaced before transactions were enabled', async () => {
+    const dataSource = fakeDataSource();
+    const save = vi.fn(async () => 'saved');
+    class Manager {
+      async transaction() {}
+
+      async save() {}
+    }
+    const manager = Object.assign(new Manager(), { save }) as unknown as DataSource['manager'];
+    Object.assign(dataSource, { manager });
+
+    enableTransactional(dataSource);
+    await manager.save({});
+    disableTransactional(dataSource);
+
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(manager.save).toBe(save);
+  });
+
   it('refuses readOnly on a database it cannot enforce it on, before writing anything', async () => {
     const query = vi.fn();
     const mssql = {

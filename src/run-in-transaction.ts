@@ -373,7 +373,7 @@ const runInOwnTransaction = async <T>(call: Call<T>): Promise<T> => {
 const runAsParticipant = async <T>(call: Call<T>, participant: RollbackUnit) => {
   const { transaction, scope, result } = await runInNewTransaction(call, participant);
 
-  const usedOnlyOuterTransactions = !transaction.hasConnections;
+  const usedOnlyOuterTransactions = !transaction.hasBegun;
   if (usedOnlyOuterTransactions) {
     return finishAsParticipant(transaction, call, result, participant);
   }

@@ -67,8 +67,8 @@ export class Transaction implements RollbackUnit {
     return this;
   }
 
-  get hasConnections() {
-    return this.connections.size > 0;
+  get hasBegun() {
+    return [...this.connections.values()].some((connection) => connection.hasBegun);
   }
 
   get settings(): TransactionDefaults {

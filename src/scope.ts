@@ -125,7 +125,7 @@ export const detachFromFinishedScopes = (scope: Scope) => {
 };
 
 const isUnusedWrapper = (scope: TransactionScope) =>
-  scope.prefersOuterTransactions && !scope.transaction.hasConnections;
+  scope.prefersOuterTransactions && !scope.transaction.hasBegun;
 
 const unitOutsideSuspension = (scope: SuspendedScope) => {
   if (!scope.dataSource) return undefined;

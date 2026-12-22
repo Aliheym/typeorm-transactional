@@ -3,34 +3,18 @@ import { assertCanQueryOutsideTransactions } from './connection';
 import { currentScope } from './context';
 import { fromTypeormIsolationLevel, type TypeormIsolationLevel } from './dialect';
 import { CrossDatabaseError } from './errors';
+import { exposeRunner } from './exposed-runner';
+import { replaceOwnProperty, restoreAll } from './own-property';
 import { describeDataSource, enlistsImplicitly } from './registry';
 import { runInTransaction } from './run-in-transaction';
-import { findTransaction, savepointLayersFor, type TransactionLookup } from './scope';
-import type { CreateQueryRunner } from './transaction';
+import { findTransaction, liveUnitOn, savepointLayersFor, type TransactionLookup } from './scope';
+import type { CreateQueryRunner, Transaction } from './transaction';
 
 type ManagerWork = (manager: EntityManager) => unknown;
 type ManagerTransaction = (
   isolationOrWork: TypeormIsolationLevel | ManagerWork,
   work?: ManagerWork,
 ) => Promise<unknown>;
-
-export const replaceOwnProperty = <T extends object>(
-  target: T,
-  key: keyof T & string,
-  value: unknown,
-) => {
-  const ownProperty = Object.getOwnPropertyDescriptor(target, key);
-  Object.defineProperty(target, key, { value, configurable: true, writable: true });
-
-  return () => {
-    if (ownProperty) {
-      Object.defineProperty(target, key, ownProperty);
-      return;
-    }
-
-    Reflect.deleteProperty(target, key);
-  };
-};
 
 const lookUpTransaction = (dataSource: DataSource): TransactionLookup => {
   const scope = currentScope();
@@ -69,6 +53,9 @@ const runAsNestedCall = (
 const prototypeTransactionOf = (manager: EntityManager) =>
   Reflect.get(Object.getPrototypeOf(manager), 'transaction') as ManagerTransaction;
 
+const runnerBoundTo = (manager: EntityManager): QueryRunner | undefined =>
+  Object.getOwnPropertyDescriptor(manager, 'queryRunner')?.value;
+
 const transactionNestedInsideScopes = (dataSource: DataSource) =>
   function transaction(
     this: EntityManager,
@@ -80,7 +67,7 @@ const transactionNestedInsideScopes = (dataSource: DataSource) =>
     const isolation = isWorkFirst ? undefined : isolationOrWork;
 
     const { transaction } = lookUpTransaction(dataSource);
-    const boundRunner = this.queryRunner;
+    const boundRunner = runnerBoundTo(this);
     const isBoundElsewhere = boundRunner !== undefined && !transaction?.owns(boundRunner);
     const nestsInsideScope = transaction !== undefined && !isBoundElsewhere && work !== undefined;
     if (nestsInsideScope) return runAsNestedCall(dataSource, work, isolation);
@@ -112,28 +99,54 @@ const routeQueryRunners = (dataSource: DataSource) => {
   return replaceOwnProperty(dataSource, 'createQueryRunner', routed);
 };
 
-const nestNewManagerTransactions = (dataSource: DataSource, transaction: ManagerTransaction) => {
+const currentRunnerOn = (dataSource: DataSource) => {
+  const runners = new WeakMap<Transaction, QueryRunner>();
+
+  return () => {
+    const unit = liveUnitOn(currentScope(), dataSource, enlistsImplicitly(dataSource));
+    if (!unit) return undefined;
+
+    const known = runners.get(unit.transaction);
+    if (known) return known;
+
+    const runner = dataSource.createQueryRunner();
+    runners.set(unit.transaction, runner);
+
+    return runner;
+  };
+};
+
+const connectManager = (
+  manager: EntityManager,
+  transaction: ManagerTransaction,
+  currentRunner: () => QueryRunner | undefined,
+) =>
+  restoreAll([
+    exposeRunner(manager, currentRunner),
+    replaceOwnProperty(manager, 'transaction', transaction),
+  ]);
+
+const connectNewManagers = (dataSource: DataSource, connect: (manager: EntityManager) => void) => {
   const createEntityManager = dataSource.createEntityManager.bind(dataSource);
 
-  const withNestedTransactions = (queryRunner?: QueryRunner) => {
+  const createConnected = (queryRunner?: QueryRunner) => {
     const manager = createEntityManager(queryRunner);
-    replaceOwnProperty(manager, 'transaction', transaction);
+    connect(manager);
 
     return manager;
   };
 
-  return replaceOwnProperty(dataSource, 'createEntityManager', withNestedTransactions);
+  return replaceOwnProperty(dataSource, 'createEntityManager', createConnected);
 };
 
 export const installSeam = (dataSource: DataSource) => {
   const transaction = transactionNestedInsideScopes(dataSource) as ManagerTransaction;
-  const restorers = [
-    routeQueryRunners(dataSource),
-    nestNewManagerTransactions(dataSource, transaction),
-    replaceOwnProperty(dataSource.manager, 'transaction', transaction),
-  ];
+  const currentRunner = currentRunnerOn(dataSource);
+  const connect = (manager: EntityManager) => connectManager(manager, transaction, currentRunner);
 
-  return () => {
-    for (const restore of restorers.reverse()) restore();
-  };
+  return restoreAll([
+    routeQueryRunners(dataSource),
+    connectNewManagers(dataSource, connect),
+    connect(dataSource.manager),
+  ]);
 };
