@@ -104,8 +104,9 @@ export class TransactionConnection {
   private began: Promise<void> | undefined;
   holdsConnection = false;
   private ownLevel = 1;
-  private firstFailedStatement: { error: unknown } | undefined;
+  private firstFailedStatement: { error: unknown; level: number } | undefined;
   private endedByDatabase: { error: unknown } | undefined;
+  private commitSent = false;
   private endTurn = ignore;
 
   constructor(
@@ -120,6 +121,16 @@ export class TransactionConnection {
 
   get isFinished() {
     return this.transaction.isFinished;
+  }
+
+  get lostToConflict() {
+    const failed = this.endedByDatabase ?? this.firstFailedStatement;
+
+    return failed !== undefined && this.dialect.isTransactionConflict(failed.error);
+  }
+
+  get mayHaveCommitted() {
+    return this.commitSent && !this.lostToConflict;
   }
 
   createQueryRunner(): QueryRunner {
@@ -171,7 +182,10 @@ export class TransactionConnection {
   }
 
   private recordFailedStatement(error: unknown) {
-    if (this.dialect.abortsOnFailedStatement) this.firstFailedStatement ??= { error };
+    if (this.dialect.abortsOnFailedStatement) {
+      this.firstFailedStatement ??= { error, level: transactionDepthOf(this.runner) };
+    }
+
     if (this.dialect.endsTransactionOnError?.(error)) this.endedByDatabase ??= { error };
   }
 
@@ -200,7 +214,16 @@ export class TransactionConnection {
   }
 
   endSavepoint(savepoint: Savepoint, outcome: Outcome) {
-    return this.track(() => this.savepoints.end(savepoint, outcome));
+    return this.track(async () => {
+      await this.savepoints.end(savepoint, outcome);
+
+      if (outcome === 'rollback') this.forgetFailuresFrom(savepoint.level);
+    });
+  }
+
+  private forgetFailuresFrom(level: number) {
+    const failed = this.firstFailedStatement;
+    if (failed && failed.level >= level) this.firstFailedStatement = undefined;
   }
 
   async endLayerSavepoint(savepoint: Savepoint, outcome: Outcome) {
@@ -327,9 +350,20 @@ export class TransactionConnection {
       this.assertNotEndedByDatabase();
       this.assertSavepointsUsedInOrder();
       await this.assertNotAbortedByFailedStatement();
-      await this.runner.commitTransaction();
+      await this.commit();
     } catch (error) {
       await this.rollbackEverything().catch(ignore);
+      throw error;
+    }
+  }
+
+  private async commit() {
+    this.commitSent = true;
+
+    try {
+      await this.runner.commitTransaction();
+    } catch (error) {
+      this.recordFailedStatement(error);
       throw error;
     }
   }

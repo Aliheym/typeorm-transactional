@@ -12,7 +12,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { runInTransaction } from 'typeorm-transactional';
 import { TransactionalModule } from 'typeorm-transactional/nest';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { AppModule, type AppOptions } from '../src/app.module';
 import { HookLog } from '../src/hook-log';
@@ -146,6 +146,21 @@ describe('TransactionalModule.forRoot()', () => {
     expect(await visits.isolationLevel()).toBe('serializable');
     await expect(reports.recordThenFail('home')).rejects.toThrow('failed after reporting home');
     expect(await reports.count()).toBe(0);
+  });
+
+  it('retries a service method when its DataSource is listed with retry', async () => {
+    const started = await startApp({
+      dataSources: { default: { retry: { attempts: 3, delay: 0, on: () => true } } },
+    });
+    const { entries } = started.get(HookLog);
+    entries.length = 0;
+    const record = vi.spyOn(started.get(VisitsService), 'record');
+
+    const outcome = started.get(VisitsService).recordThenFail('home');
+
+    await expect(outcome).rejects.toThrow('failed after recording home');
+    expect(record).toHaveBeenCalledTimes(3);
+    expect(entries).toEqual(['rolled back home']);
   });
 
   it('still enables the default DataSource when only others are listed', async () => {

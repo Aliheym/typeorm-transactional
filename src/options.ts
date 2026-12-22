@@ -25,12 +25,22 @@ export type ErrorClass = abstract new (...args: never[]) => unknown;
 
 export type NoRollbackFor = readonly ErrorClass[] | ((error: unknown) => boolean);
 
+export interface RetryOptions {
+  /** How many times the call may run in total, the first run included. */
+  attempts: number;
+  /** Milliseconds to wait, or a function of the number of the attempt that failed, starting at 1. */
+  delay?: number | ((attempt: number) => number);
+  /** Replaces the built-in check, which finds deadlocks and serialization failures on Postgres, CockroachDB, MySQL and MariaDB. */
+  on?: (error: unknown) => boolean;
+}
+
 export interface TransactionDefaults {
   isolationLevel?: IsolationLevel;
   onHookError?: (error: unknown) => void;
   noRollbackFor?: NoRollbackFor;
   readOnly?: boolean;
   replica?: boolean;
+  retry?: number | RetryOptions;
 }
 
 export interface EnableTransactionalOptions extends TransactionDefaults {
