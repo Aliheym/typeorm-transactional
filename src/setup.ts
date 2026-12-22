@@ -3,7 +3,7 @@ import type { DataSource } from 'typeorm';
 import { UnsupportedDataSourceError } from './errors';
 import type { EnableTransactionalOptions } from './options';
 import { assertNameFree, register, registrationOf, unregister } from './registry';
-import { installSeam } from './seam';
+import { installSeam, replaceOwnProperty } from './seam';
 import { assertValidOptions } from './validate-options';
 
 const defaultName = 'default';
@@ -30,4 +30,20 @@ export const disableTransactional = (dataSource: DataSource): void => {
   registrationOf(dataSource)?.uninstallSeam();
 
   unregister(dataSource);
+};
+
+// Disabled any earlier, a transaction that is still running would autocommit its next queries.
+export const disableTransactionalOnceDestroyed = (dataSource: DataSource): void => {
+  if (!dataSource.isInitialized) {
+    disableTransactional(dataSource);
+    return;
+  }
+
+  const destroy = dataSource.destroy.bind(dataSource);
+  const restoreDestroy = replaceOwnProperty(dataSource, 'destroy', async () => {
+    await destroy();
+
+    restoreDestroy();
+    disableTransactional(dataSource);
+  });
 };

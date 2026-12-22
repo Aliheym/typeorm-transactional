@@ -52,7 +52,9 @@ jobs:
           cd "$RUNNER_TEMP/consumer-app"
           npm init -y
           npm install --no-audit --no-fund "$RUNNER_TEMP"/typeorm-transactional-*.tgz typeorm@^0.3
-          node package-entry-smoke-test.mjs
+          node package-entry-smoke-test.mjs typeorm-transactional typeorm-transactional/compat typeorm-transactional/testing
+          npm install --no-audit --no-fund @nestjs/common@^12 @nestjs/core@^12 @nestjs/typeorm@^12 reflect-metadata rxjs
+          node package-entry-smoke-test.mjs typeorm-transactional/nest typeorm-transactional/nest/testing
 
       - name: Check the TypeORM peer dependency range
         run: scripts/check-typeorm-peer-range.sh "$RUNNER_TEMP"/typeorm-transactional-*.tgz
@@ -186,7 +188,7 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Install TypeORM ${{ matrix.typeorm }}
-        run: pnpm add --save-dev "typeorm@${{ matrix.typeorm }}"
+        run: pnpm add --workspace-root --save-dev "typeorm@${{ matrix.typeorm }}"
 
       - name: Show versions
         run: node --version && pnpm list typeorm
@@ -198,10 +200,71 @@ jobs:
           TEST_DATABASE: ${{ matrix.database }}
           TEST_STORAGE_DRIVER: ${{ matrix.storageDriver }}
 
+  nest:
+    name: NestJS ${{ matrix.nest }} / TypeORM ${{ matrix.typeorm }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - nest: '12'
+            typeorm: '^1'
+          - nest: '12'
+            typeorm: '^0.3'
+          - nest: '11'
+            typeorm: '^1'
+          - nest: '10'
+            typeorm: '^0.3'
+          - nest: '9'
+            typeorm: '0.3.10'
+    services:
+      postgres:
+        image: postgres:alpine
+        ports:
+          - 5435:5432
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.x'
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Install NestJS ${{ matrix.nest }} and TypeORM ${{ matrix.typeorm }}
+        run: >-
+          pnpm --dir integration/nest add
+          "@nestjs/common@$NEST" "@nestjs/core@$NEST" "@nestjs/testing@$NEST" "@nestjs/typeorm@$NEST"
+          "@nestjs/platform-express@$NEST" "@nestjs/platform-fastify@$NEST" "typeorm@$TYPEORM"
+        env:
+          NEST: ${{ matrix.nest }}
+          TYPEORM: ${{ matrix.typeorm }}
+
+      - name: Install the packed library
+        run: pnpm pack:nest-app
+
+      - name: Type-check
+        run: pnpm tsc -p integration/nest/tsconfig.json
+
+      - name: Test
+        run: pnpm vitest run --project nest
+
   ci-passed:
     name: CI passed
     if: always()
-    needs: [check, tests, semantics]
+    needs: [check, tests, semantics, nest]
     runs-on: ubuntu-latest
     steps:
       - name: Fail if any required job failed or was cancelled

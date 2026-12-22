@@ -14,7 +14,11 @@ type ManagerTransaction = (
   work?: ManagerWork,
 ) => Promise<unknown>;
 
-const replaceOwnProperty = <T extends object>(target: T, key: keyof T & string, value: unknown) => {
+export const replaceOwnProperty = <T extends object>(
+  target: T,
+  key: keyof T & string,
+  value: unknown,
+) => {
   const ownProperty = Object.getOwnPropertyDescriptor(target, key);
   Object.defineProperty(target, key, { value, configurable: true, writable: true });
 

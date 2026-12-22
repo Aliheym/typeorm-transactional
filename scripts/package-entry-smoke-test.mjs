@@ -1,11 +1,7 @@
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
-const entryPoints = [
-  'typeorm-transactional',
-  'typeorm-transactional/compat',
-  'typeorm-transactional/testing',
-];
+const entryPoints = process.argv.slice(2);
 
 const unsharedExportsOf = async (entryPoint) => {
   const commonJsEntry = require(entryPoint);
