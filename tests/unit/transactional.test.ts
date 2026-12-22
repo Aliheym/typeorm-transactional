@@ -5,7 +5,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { isTransactionalError } from '../../src/errors';
 import { afterCommit } from '../../src/hooks';
 import { disableTransactional, enableTransactional } from '../../src/setup';
-import { SkipTransactional, Transactional } from '../../src/transactional';
+import {
+  SkipTransactional,
+  Transactional,
+  type TransactionalOptions,
+} from '../../src/transactional';
 import { wrapInTransaction } from '../../src/wrap-in-transaction';
 import { fakeDataSource } from './fake-data-source';
 
@@ -270,6 +274,18 @@ describe('Transactional() arguments', () => {
     expect(() => Transactional({ propagation: 'REQUIRED' as never })).toThrow(
       expect.objectContaining({ code: 'TRANSACTIONAL_INVALID_OPTION' }),
     );
+  });
+
+  it('rejects an option name it does not know when the decorator is created', () => {
+    const misspelled = { isolation: 'serializable' } as TransactionalOptions;
+
+    expect(() => Transactional(misspelled)).toThrow(
+      expect.objectContaining({ code: 'TRANSACTIONAL_INVALID_OPTION' }),
+    );
+  });
+
+  it('accepts exclude next to the options of a call', () => {
+    expect(() => Transactional({ exclude: ['helper'], readOnly: true })).not.toThrow();
   });
 });
 
