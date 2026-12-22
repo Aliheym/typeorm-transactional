@@ -105,6 +105,8 @@ export class TransactionConnection {
   private readonly inFlight = new Set<Promise<unknown>>();
   private readonly openStreams = new OpenStreams();
   private connectionLoss: ConnectionLoss | undefined;
+  private exposedView: QueryRunner | undefined;
+  private runnerRequested = false;
   private began: Promise<void> | undefined;
   holdsConnection = false;
   private ownLevel = 1;
@@ -134,6 +136,10 @@ export class TransactionConnection {
     return this.transaction.isFinished;
   }
 
+  get isUsed() {
+    return this.runnerRequested || this.began !== undefined;
+  }
+
   get lostToConflict() {
     const failed = this.endedByDatabase ?? this.firstFailedStatement;
 
@@ -148,7 +154,19 @@ export class TransactionConnection {
     return this.lostToConflict || causes.some((cause) => this.raisedConflicts.has(cause));
   }
 
-  createQueryRunner(): QueryRunner {
+  createQueryRunner() {
+    this.runnerRequested = true;
+
+    return this.createView();
+  }
+
+  get exposedQueryRunner() {
+    this.exposedView ??= this.createView();
+
+    return this.exposedView;
+  }
+
+  private createView(): QueryRunner {
     return new QueryRunnerView(this, this.runner).proxy;
   }
 

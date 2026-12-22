@@ -68,8 +68,8 @@ export class Transaction implements RollbackUnit {
     return this;
   }
 
-  get hasConnections() {
-    return this.connections.size > 0;
+  get isUsed() {
+    return [...this.connections.values()].some((connection) => connection.isUsed);
   }
 
   get settings(): TransactionDefaults {
@@ -135,12 +135,17 @@ export class Transaction implements RollbackUnit {
   }
 
   queryRunnerFor(dataSource: DataSource, createQueryRunner: CreateQueryRunner): QueryRunner {
+    return this.connectionTo(dataSource, createQueryRunner).createQueryRunner();
+  }
+
+  exposedQueryRunnerFor(dataSource: DataSource, createQueryRunner: CreateQueryRunner) {
+    return this.connectionTo(dataSource, createQueryRunner).exposedQueryRunner;
+  }
+
+  private connectionTo(dataSource: DataSource, createQueryRunner: CreateQueryRunner) {
     this.assertNotFinished();
 
-    const connection =
-      this.connections.get(dataSource) ?? this.connect(dataSource, createQueryRunner);
-
-    return connection.createQueryRunner();
+    return this.connections.get(dataSource) ?? this.connect(dataSource, createQueryRunner);
   }
 
   private connect(dataSource: DataSource, createQueryRunner: CreateQueryRunner) {

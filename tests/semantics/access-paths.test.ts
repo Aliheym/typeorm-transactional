@@ -1,5 +1,5 @@
 import type { QueryRunner } from 'typeorm';
-import { describe, expect } from 'vitest';
+import { describe, expect, vi } from 'vitest';
 
 import { database } from './support/database';
 import { added, change, same, scenario } from './support/intent';
@@ -18,7 +18,7 @@ import {
 } from './support/outcomes';
 import { byVersion, forVersion, subject } from './support/subject';
 
-const { runInTransaction } = subject;
+const { runInTransaction, afterCommit } = subject;
 
 const { default: ledger, second } = useLedgers('default', 'second');
 
@@ -865,5 +865,134 @@ describe('ways of reaching the database inside a transaction', () => {
       await expect(outcome).rejects.toBeInstanceOf(Abort);
       expect(await ledger.committedLabels()).toEqual([]);
     },
+  );
+
+  scenario(
+    'A57',
+    "dataSource.manager.queryRunner inside the transaction is the transaction's query runner",
+    same,
+    async () => {
+      const write = async () => {
+        const { queryRunner } = ledger.dataSource.manager;
+        expect(queryRunner?.isTransactionActive).toBe(true);
+        expect(ledger.dataSource.manager.queryRunner).toBe(queryRunner);
+
+        await queryRunner?.query("INSERT INTO ledger (label) VALUES ('a')");
+      };
+
+      expect(await rolledBackWith('a', write)).toBe(true);
+    },
+  );
+
+  scenario(
+    'A58',
+    'dataSource.manager.queryRunner is empty outside a transaction',
+    same,
+    async () => {
+      expect(ledger.dataSource.manager.queryRunner).toBeUndefined();
+
+      await runInTransaction(() => ledger.write('a'));
+
+      expect(ledger.dataSource.manager.queryRunner).toBeUndefined();
+    },
+  );
+
+  scenario(
+    'A59',
+    'a repository and a query builder first created inside a transaction keep working after it',
+    added('§5'),
+    async () => {
+      const manager = ledger.dataSource.createEntityManager();
+      const { repository, builder } = await runInTransaction(async () => {
+        await manager.query('SELECT 1');
+
+        return {
+          repository: manager.getRepository('Entry'),
+          builder: manager.createQueryBuilder().insert().into('ledger').values({ label: 'b' }),
+        };
+      });
+
+      await repository.insert({ label: 'a' });
+      await builder.execute();
+
+      expect(await ledger.committedLabels()).toEqual(['a', 'b']);
+    },
+  );
+
+  scenario(
+    'A60',
+    'an EntityManager keeps a query runner that user code puts on it',
+    added('§5'),
+    async () => {
+      const manager = ledger.dataSource.createEntityManager();
+      const queryRunner = ledger.dataSource.createQueryRunner();
+      try {
+        Object.assign(manager, { queryRunner });
+
+        expect(manager.queryRunner).toBe(queryRunner);
+      } finally {
+        await queryRunner.release();
+      }
+    },
+  );
+
+  scenario(
+    'A61',
+    'reading the query runner of a DataSource without querying it leaves the call part of the outer transaction',
+    added('§8'),
+    async () => {
+      const committed = vi.fn();
+
+      await expectToAbort(async () => {
+        await ledger.write('outer');
+        await runInTransaction(async () => {
+          afterCommit(committed);
+          expect(second.dataSource.manager.queryRunner).toBeDefined();
+        });
+      });
+
+      expect(committed).not.toHaveBeenCalled();
+    },
+  );
+
+  scenario(
+    'A73',
+    'a hook registered after createQueryRunner() on another DataSource runs when that transaction commits',
+    added('§8'),
+    async () => {
+      const committed = vi.fn();
+
+      await expectToAbort(async () => {
+        await ledger.write('outer');
+        await runInTransaction(async () => {
+          const queryRunner = second.dataSource.createQueryRunner();
+          afterCommit(committed);
+          await queryRunner.query("INSERT INTO ledger (label) VALUES ('inner')");
+        });
+      });
+
+      expect(await second.committedLabels()).toEqual(['inner']);
+      expect(committed).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  scenario(
+    'A74',
+    'with a second DataSource registered, a stricter level is also refused for a query runner that the outer call has read before',
+    added('§6'),
+    async () => {
+      const readRunner = () => ledger.dataSource.manager.queryRunner;
+
+      const outcome = runInTransaction(async () => {
+        await ledger.write('outer');
+        await readRunner()?.query('SELECT 1');
+        await runInTransaction(async () => readRunner()?.query('SELECT 1'), {
+          isolationLevel: 'serializable',
+        });
+      });
+
+      await expectTransactionalError(outcome, 'IsolationLevelMismatchError');
+    },
+    { onlyOn: 'isolationStricterThanDefault' },
   );
 });
