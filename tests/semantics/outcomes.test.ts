@@ -1,5 +1,7 @@
+import { setTimeout as sleep } from 'node:timers/promises';
+
 import { describe, expect } from 'vitest';
-import { database } from './support/database';
+import { database, databaseHas } from './support/database';
 import { added, change, same, scenario } from './support/intent';
 import { nextMacrotask } from './support/latch';
 import { useLedger } from './support/ledger';
@@ -113,6 +115,7 @@ describe('an inner call fails and the outer call catches the error', () => {
       await expect(outcome).rejects.toSatisfy(database.errors.isAbortedTransaction);
       expect(await ledger.committedLabels()).toEqual([]);
     },
+    { onlyOn: 'abortsTransactionOnStatementError' },
   );
 
   scenario(
@@ -120,7 +123,7 @@ describe('an inner call fails and the outer call catches the error', () => {
     'REQUIRED inner call hits a database error, the outer catches it and returns without querying',
     change(
       '§6',
-      '0.6 resolves although Postgres rolled everything back; 1.0 rejects with UnexpectedRollbackError',
+      '0.6 resolves, with nothing committed where the database aborted the transaction (Postgres); 1.0 rejects with UnexpectedRollbackError',
     ),
     async () => {
       const outcome = runInTransaction(async () => {
@@ -129,8 +132,28 @@ describe('an inner call fails and the outer call catches the error', () => {
         return 'done';
       });
 
-      await expectCommittedIn06AndUnexpectedRollbackIn10(outcome, []);
+      const committedIn06 = databaseHas('abortsTransactionOnStatementError') ? [] : ['outer'];
+      await expectCommittedIn06AndUnexpectedRollbackIn10(outcome, committedIn06);
     },
+  );
+
+  scenario(
+    'O29',
+    'REQUIRED with a database error on a database that keeps the transaction open: the outer catches it and keeps writing',
+    change(
+      '§6',
+      '0.6 commits the outer writes; 1.0 marks rollback-only, rolls back and rejects with UnexpectedRollbackError',
+    ),
+    async () => {
+      const outcome = runInTransaction(async () => {
+        await ledger.write('outer');
+        await swallow(runInTransaction(() => ledger.failWithDatabaseError()));
+        await ledger.write('after');
+      });
+
+      await expectCommittedIn06AndUnexpectedRollbackIn10(outcome, ['after', 'outer']);
+    },
+    { notOn: 'abortsTransactionOnStatementError' },
   );
 
   scenario(
@@ -162,11 +185,17 @@ describe('an inner call succeeds and the outer call then fails', () => {
     expect(await ledger.committedLabels()).toEqual([]);
   });
 
-  scenario('O09', 'REQUIRES_NEW: the inner writes stay committed', same, async () => {
-    await outerThatFailsAfter(() => succeedingInner('requiresNew', 'inner'));
+  scenario(
+    'O09',
+    'REQUIRES_NEW: the inner writes stay committed',
+    same,
+    async () => {
+      await outerThatFailsAfter(() => succeedingInner('requiresNew', 'inner'));
 
-    expect(await ledger.committedLabels()).toEqual(['inner']);
-  });
+      expect(await ledger.committedLabels()).toEqual(['inner']);
+    },
+    { onlyOn: 'connectionPool' },
+  );
 
   scenario(
     'O10',
@@ -214,6 +243,7 @@ describe('an inner call touches a row the outer transaction has locked', () => {
         ),
       );
     },
+    { onlyOn: 'connectionPool' },
   );
 
   scenario(
@@ -235,6 +265,7 @@ describe('an inner call touches a row the outer transaction has locked', () => {
         byVersion({ '0.6': ['shared by outer'], '1.0': ['shared by inner'] }),
       );
     },
+    { onlyOn: 'connectionPool' },
   );
 });
 
@@ -424,31 +455,48 @@ const settled = (outcome: Promise<unknown>) =>
     (error: unknown) => ({ rejected: (error as Error).name }),
   );
 
-describe('a statement fails and the function itself catches the error (Postgres)', () => {
+const writeOrderThenObserve = async (body: () => Promise<unknown>) => {
+  const events: string[] = [];
+
+  const outcome = await settled(
+    runInTransaction(async () => {
+      afterCommit(() => void events.push('commit'));
+      afterRollback(() => void events.push('rollback'));
+      await ledger.write('order');
+      return body();
+    }),
+  );
+  await nextMacrotask();
+
+  return { outcome, events, committed: await ledger.committedLabels() };
+};
+
+const rolledBackWithoutCommit = {
+  outcome: { rejected: 'UnexpectedRollbackError' },
+  events: ['rollback'],
+  committed: [],
+};
+
+const committedTheOrder = {
+  outcome: { resolved: 'done' },
+  events: ['commit'],
+  committed: ['order'],
+};
+
+describe('a statement fails and the function itself catches the error', () => {
   scenario(
     'O22',
     'a caught duplicate-key error as the last statement never reports a commit that did not happen',
     added('§6'),
     async () => {
-      const events: string[] = [];
-
-      const outcome = await settled(
-        runInTransaction(async () => {
-          afterCommit(() => void events.push('commit'));
-          afterRollback(() => void events.push('rollback'));
-          await ledger.write('order');
-          await swallow(ledger.write('order'));
-          return 'done';
-        }),
-      );
-      await nextMacrotask();
-
-      expect({ outcome, events, committed: await ledger.committedLabels() }).toEqual({
-        outcome: { rejected: 'UnexpectedRollbackError' },
-        events: ['rollback'],
-        committed: [],
+      const result = await writeOrderThenObserve(async () => {
+        await swallow(ledger.write('order'));
+        return 'done';
       });
+
+      expect(result).toEqual(rolledBackWithoutCommit);
     },
+    { onlyOn: 'abortsTransactionOnStatementError' },
   );
 
   scenario(
@@ -456,25 +504,14 @@ describe('a statement fails and the function itself catches the error (Postgres)
     'a caught database error from a plain query, with no later query, never reports a commit that did not happen',
     added('§6'),
     async () => {
-      const events: string[] = [];
-
-      const outcome = await settled(
-        runInTransaction(async () => {
-          afterCommit(() => void events.push('commit'));
-          afterRollback(() => void events.push('rollback'));
-          await ledger.write('order');
-          await swallow(ledger.failWithDatabaseError());
-          return 'done';
-        }),
-      );
-      await nextMacrotask();
-
-      expect({ outcome, events, committed: await ledger.committedLabels() }).toEqual({
-        outcome: { rejected: 'UnexpectedRollbackError' },
-        events: ['rollback'],
-        committed: [],
+      const result = await writeOrderThenObserve(async () => {
+        await swallow(ledger.failWithDatabaseError());
+        return 'done';
       });
+
+      expect(result).toEqual(rolledBackWithoutCommit);
     },
+    { onlyOn: 'abortsTransactionOnStatementError' },
   );
 
   scenario(
@@ -482,23 +519,12 @@ describe('a statement fails and the function itself catches the error (Postgres)
     'the same caught error inside a NESTED call leaves the outer able to commit',
     added('§6'),
     async () => {
-      const events: string[] = [];
-
-      const outcome = await settled(
-        runInTransaction(async () => {
-          afterCommit(() => void events.push('commit'));
-          await ledger.write('order');
-          await swallow(runInTransaction(() => ledger.write('order'), { propagation: 'nested' }));
-          return 'done';
-        }),
-      );
-      await nextMacrotask();
-
-      expect({ outcome, events, committed: await ledger.committedLabels() }).toEqual({
-        outcome: { resolved: 'done' },
-        events: ['commit'],
-        committed: ['order'],
+      const result = await writeOrderThenObserve(async () => {
+        await swallow(runInTransaction(() => ledger.write('order'), { propagation: 'nested' }));
+        return 'done';
       });
+
+      expect(result).toEqual(committedTheOrder);
     },
   );
   scenario(
@@ -525,6 +551,7 @@ describe('a statement fails and the function itself catches the error (Postgres)
         committed: ['1 before', '3 after'],
       });
     },
+    { onlyOn: 'abortsTransactionOnStatementError' },
   );
 
   scenario(
@@ -549,5 +576,111 @@ describe('a statement fails and the function itself catches the error (Postgres)
         committed: ['1 before', '3 after'],
       });
     },
+    { onlyOn: 'abortsTransactionOnStatementError' },
+  );
+
+  scenario(
+    'O30',
+    'caught statement errors on a database that keeps the transaction open leave it intact, and it commits',
+    same,
+    async () => {
+      const result = await writeOrderThenObserve(async () => {
+        await swallow(ledger.write('order'));
+        await swallow(ledger.failWithDatabaseError());
+        return 'done';
+      });
+
+      expect(result).toEqual(committedTheOrder);
+    },
+    { notOn: 'abortsTransactionOnStatementError' },
+  );
+});
+
+const relabel = (runner: { query(sql: string): Promise<unknown> }, from: string, to: string) =>
+  runner.query(`UPDATE ledger SET label = '${to}' WHERE label = '${from}'`);
+
+const lockWaitHeadStartMs = 200;
+
+const rowsThatOutweighTheTransaction = Array.from(
+  { length: 20 },
+  (_, row) => `('opponent ${row}')`,
+).join(', ');
+
+const startDeadlockOpponent = async () => {
+  await ledger.write('x');
+  await ledger.write('y');
+  const opponent = ledger.dataSource.createQueryRunner();
+  await opponent.startTransaction();
+  await opponent.query(`INSERT INTO ledger (label) VALUES ${rowsThatOutweighTheTransaction}`);
+  await relabel(opponent, 'x', 'x by opponent');
+  let closesTheCycle: Promise<unknown> = Promise.resolve();
+
+  const loseDeadlockInside = async () => {
+    await relabel(ledger.dataSource, 'y', 'y by transaction');
+    const waitsForTheOpponent = relabel(ledger.dataSource, 'x', 'x by transaction');
+    await sleep(lockWaitHeadStartMs);
+    closesTheCycle = relabel(opponent, 'y', 'y by opponent');
+
+    return waitsForTheOpponent.then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+  };
+
+  const end = async () => {
+    await closesTheCycle;
+    await opponent.rollbackTransaction();
+    await opponent.release();
+  };
+
+  return { loseDeadlockInside, end };
+};
+
+const writeOrderThenLoseADeadlock = async (afterTheDeadlock: () => Promise<unknown>) => {
+  const opponent = await startDeadlockOpponent();
+  let caughtError: unknown;
+
+  const result = await writeOrderThenObserve(async () => {
+    caughtError = await opponent.loseDeadlockInside();
+    return afterTheDeadlock();
+  });
+  await opponent.end();
+
+  expect(caughtError).toSatisfy(database.errors.isDeadlock);
+  return result;
+};
+
+const keptOnlyTheSeedRows = ['x', 'y'];
+
+describe('the transaction loses a deadlock and the function catches the error', () => {
+  scenario(
+    'O31',
+    'later writes never commit on their own: the call rejects and nothing it wrote is kept',
+    added('§6'),
+    async () => {
+      const result = await writeOrderThenLoseADeadlock(async () => {
+        await ledger.write('after the deadlock');
+        return 'done';
+      });
+
+      expect(result).toEqual({
+        outcome: { rejected: expect.any(String) },
+        events: ['rollback'],
+        committed: keptOnlyTheSeedRows,
+      });
+    },
+    { onlyOn: 'connectionPool' },
+  );
+
+  scenario(
+    'O32',
+    'with no later query, the call never reports a commit that did not happen',
+    added('§6'),
+    async () => {
+      const result = await writeOrderThenLoseADeadlock(async () => 'done');
+
+      expect(result).toEqual({ ...rolledBackWithoutCommit, committed: keptOnlyTheSeedRows });
+    },
+    { onlyOn: 'connectionPool' },
   );
 });

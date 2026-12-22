@@ -24,6 +24,24 @@ const runSiblings = (propagation: Propagation) =>
     ]),
   );
 
+const writeOutsideWhileAFailingTransactionIsOpen = async () => {
+  const outerWrote = createLatch();
+  const outsideDone = createLatch();
+
+  const outer = runInTransaction(async () => {
+    await ledger.write('outer');
+    outerWrote.open();
+    await outsideDone.opened;
+    throw new Abort();
+  });
+
+  await outerWrote.opened;
+  await ledger.write('outside');
+  outsideDone.open();
+
+  await expect(outer).rejects.toBeInstanceOf(Abort);
+};
+
 describe('concurrent transactions', () => {
   scenario(
     'C01',
@@ -52,6 +70,7 @@ describe('concurrent transactions', () => {
       expect(bOutcome).toMatchObject({ status: 'rejected', reason: expect.any(Abort) });
       expect(await ledger.committedLabels()).toEqual(['a']);
     },
+    { onlyOn: 'connectionPool' },
   );
 
   scenario(
@@ -59,23 +78,11 @@ describe('concurrent transactions', () => {
     'code running concurrently outside any transaction does not join a running one',
     same,
     async () => {
-      const outerWrote = createLatch();
-      const outsideDone = createLatch();
+      await writeOutsideWhileAFailingTransactionIsOpen();
 
-      const outer = runInTransaction(async () => {
-        await ledger.write('outer');
-        outerWrote.open();
-        await outsideDone.opened;
-        throw new Abort();
-      });
-
-      await outerWrote.opened;
-      await ledger.write('outside');
-      outsideDone.open();
-
-      await expect(outer).rejects.toBeInstanceOf(Abort);
       expect(await ledger.committedLabels()).toEqual(['outside']);
     },
+    { onlyOn: 'connectionPool' },
   );
 
   scenario('C03', 'parallel REQUIRED calls inside one transaction all join it', same, async () => {
@@ -466,5 +473,41 @@ describe('concurrent transactions', () => {
 
       expect(await ledger.committedLabels()).toEqual(['outer']);
     },
+  );
+});
+
+describe('concurrent transactions on a database with one connection', () => {
+  scenario(
+    'C20',
+    'concurrent top-level transactions run one after another, each with its own outcome',
+    added('§5'),
+    async () => {
+      const a = runInTransaction(async () => {
+        await ledger.write('a');
+        await nextMacrotask();
+        await ledger.write('a again');
+        throw new Abort();
+      });
+      const b = runInTransaction(() => ledger.write('b'));
+
+      const [aOutcome, bOutcome] = await Promise.allSettled([a, b]);
+
+      expect(aOutcome).toMatchObject({ status: 'rejected', reason: expect.any(Abort) });
+      expect(bOutcome.status).toBe('fulfilled');
+      expect(await ledger.committedLabels()).toEqual(['b']);
+    },
+    { notOn: 'connectionPool' },
+  );
+
+  scenario(
+    'C21',
+    'a write outside any transaction while one is open runs inside it and rolls back with it (known limit)',
+    added('§5'),
+    async () => {
+      await writeOutsideWhileAFailingTransactionIsOpen();
+
+      expect(await ledger.committedLabels()).toEqual([]);
+    },
+    { notOn: 'connectionPool' },
   );
 });

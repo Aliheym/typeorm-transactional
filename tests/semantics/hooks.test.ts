@@ -678,6 +678,7 @@ describe('hooks across propagation', () => {
 
       expect(events).toEqual(['inner:rollback', 'inner:complete']);
     },
+    { onlyOn: 'abortsTransactionOnStatementError' },
   );
 
   scenario(
@@ -745,6 +746,7 @@ describe('hooks across propagation', () => {
       );
       expect(await ledger.committedLabels()).toEqual([]);
     },
+    { onlyOn: 'abortsTransactionOnStatementError' },
   );
 
   scenario(

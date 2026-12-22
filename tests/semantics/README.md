@@ -24,15 +24,27 @@ Cases assert observable behaviour only (rows another connection can see, hook ca
 never transaction ids or timings. Each test file gets its own databases.
 
 Database-specific SQL, connections and error codes live in `support/databases/` behind the
-`TestDatabase` interface (`support/database.ts`). Postgres is the only one today; adding MySQL
-or SQLite means adding one file there, not changing cases.
+`TestDatabase` interface (`support/database.ts`). `TEST_DATABASE` picks one: `postgres` (default),
+`mysql`, `better-sqlite3` or `sqlite` (the `sqlite3` driver, TypeORM 0.3 only).
+
+Each database lists its traits, such as `connectionPool` or `abortsTransactionOnStatementError`.
+A case that only makes sense with a trait passes `{ onlyOn: trait }` (or `{ notOn: trait }`) and is
+skipped elsewhere, with the condition in its name. On SQLite, for example, every transaction shares one connection, so cases
+that need two transactions at once give way to SQLite cases (P23, C20, C21).
+
+`pendingCases` entries can name one database: `O31:mysql` is an expected failure on MySQL only.
+
+The 0.6 subject runs on Postgres and MySQL. On SQLite, 0.6 shares the one connection between
+transactions and loses writes, which the 1.0 cases already describe.
 
 ## Running
 
 ```sh
 pnpm test:semantics
 TEST_STORAGE_DRIVER=CLS_HOOKED pnpm vitest run --project semantics
-TEST_SUBJECT=1.0 pnpm vitest run --project semantics
+TEST_SUBJECT=1.0 TEST_DATABASE=mysql pnpm vitest run --project semantics
+TEST_SUBJECT=1.0 TEST_DATABASE=better-sqlite3 pnpm vitest run --project semantics
 ```
 
-Needs Node.js >= 22.12 and Postgres on port 5435 (`pnpm setup-test-db`).
+Needs Node.js >= 22.12, Postgres on port 5435 and MySQL 8.4 on port 3307
+(`pnpm setup-test-db` starts both). SQLite databases are files in the system temp folder.

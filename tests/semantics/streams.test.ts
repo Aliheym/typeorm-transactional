@@ -4,6 +4,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 
 import { describe, expect } from 'vitest';
 
+import { database } from './support/database';
 import { added, same, scenario } from './support/intent';
 import { nextMacrotask } from './support/latch';
 import { useLedger } from './support/ledger';
@@ -20,9 +21,7 @@ const streamLabels = () =>
   ledger.repository.createQueryBuilder('entry').select('entry.label', 'label').stream();
 
 const seedRows = (count: number) =>
-  ledger.dataSource.query(
-    `INSERT INTO ledger (label) SELECT 'row' || n FROM generate_series(1, ${count}) n`,
-  );
+  ledger.repository.insert(Array.from({ length: count }, (_, row) => ({ label: `row${row + 1}` })));
 
 const slowSink = () => {
   const rows: unknown[] = [];
@@ -68,6 +67,7 @@ describe('query streams inside a transaction', () => {
 
       expect(labels).toEqual(['a']);
     },
+    { onlyOn: 'queryStreams' },
   );
 
   scenario(
@@ -83,10 +83,11 @@ describe('query streams inside a transaction', () => {
 
       await expectTransactionalError(outcome, 'StreamLeftOpenError');
       expect(await ledger.committedLabels()).toEqual([]);
-      expect(await runInTransaction(() => ledger.dataSource.query('SELECT 1 AS one'))).toEqual([
-        { one: 1 },
-      ]);
+      expect(
+        await runInTransaction(() => ledger.dataSource.query("SELECT 'ok' AS status")),
+      ).toEqual([{ status: 'ok' }]);
     },
+    { onlyOn: 'queryStreams' },
   );
 
   scenario(
@@ -109,13 +110,18 @@ describe('query streams inside a transaction', () => {
       expect(labels).toEqual(['a']);
       expect(await ledger.committedLabels()).toEqual(['a']);
     },
+    { onlyOn: 'queryStreams' },
   );
 });
 
-const terminateFromAnotherConnection = (pid: number) =>
-  runInTransaction(() => ledger.dataSource.query('SELECT pg_terminate_backend($1)', [pid]), {
-    propagation: 'requiresNew',
-  });
+const queryLedger = (sql: string) => ledger.dataSource.query(sql);
+
+const currentConnectionId = () => database.connectionId(queryLedger);
+
+const killConnection = (id: number) => database.killConnection(queryLedger, id);
+
+const terminateFromAnotherConnection = (id: number) =>
+  runInTransaction(() => killConnection(id), { propagation: 'requiresNew' });
 
 describe('a stream that is still being read when the transactional call returns', () => {
   scenario(
@@ -141,6 +147,7 @@ describe('a stream that is still being read when the transactional call returns'
       expect(rows.length).toBe(501);
       expect(await ledger.committedLabels()).toContain('written in the transaction');
     },
+    { onlyOn: 'queryStreams' },
   );
 
   scenario(
@@ -167,6 +174,7 @@ describe('a stream that is still being read when the transactional call returns'
       expect(rows.length).toBe(501);
       expect(await ledger.committedLabels()).toContain('written in the transaction');
     },
+    { onlyOn: 'queryStreams' },
   );
 
   scenario(
@@ -200,6 +208,7 @@ describe('a stream that is still being read when the transactional call returns'
       expect(result).toBe('rejected with StreamLeftOpenError');
       expect(await ledger.committedLabels()).not.toContain('a');
     },
+    { onlyOn: 'queryStreams' },
   );
 
   scenario(
@@ -233,6 +242,7 @@ describe('a stream that is still being read when the transactional call returns'
       expect(result).toBe('rejected with StreamLeftOpenError');
       expect(await ledger.committedLabels()).not.toContain('a');
     },
+    { onlyOn: 'queryStreams' },
   );
 
   scenario(
@@ -242,28 +252,29 @@ describe('a stream that is still being read when the transactional call returns'
     async () => {
       await seedRows(2000);
       let stream: Readable | undefined;
-      let backendPid: number | undefined;
+      let connectionId = 0;
       const { sink } = slowSink();
 
       const outcome = runInTransaction(async () => {
         await ledger.write('a');
-        const [row] = await ledger.dataSource.query('SELECT pg_backend_pid() AS pid');
-        backendPid = row.pid;
+        connectionId = await currentConnectionId();
         stream = await streamLabels();
         stream.on('error', () => {});
         stream.pipe(sink);
       });
 
+      const settled = settleWithin3s(outcome);
       await delay(50);
-      await ledger.dataSource.query('SELECT pg_terminate_backend($1)', [backendPid]);
+      await killConnection(connectionId);
 
-      const result = await settleWithin3s(outcome);
+      const result = await settled;
       stream?.destroy();
       if (result !== HUNG) await swallow(outcome);
 
       expect(result).not.toBe(HUNG);
       expect(await ledger.committedLabels()).not.toContain('a');
     },
+    { onlyOn: 'queryStreams' },
   );
 
   scenario(
@@ -277,7 +288,7 @@ describe('a stream that is still being read when the transactional call returns'
 
       const outcome = runInTransaction(async () => {
         await ledger.write('a');
-        const [{ pid }] = await ledger.dataSource.query('SELECT pg_backend_pid() AS pid');
+        const pid = await currentConnectionId();
         stream = await streamLabels();
         stream.on('error', () => {});
         stream.pipe(sink);
@@ -293,6 +304,7 @@ describe('a stream that is still being read when the transactional call returns'
       expect(result).not.toBe(HUNG);
       expect(await ledger.committedLabels()).not.toContain('a');
     },
+    { onlyOn: 'queryStreams' },
   );
 
   scenario(
@@ -321,6 +333,7 @@ describe('a stream that is still being read when the transactional call returns'
       expect(rows.length).toBe(501);
       expect(await ledger.committedLabels()).toContain('written in the transaction');
     },
+    { onlyOn: 'queryStreams' },
   );
 });
 
@@ -354,6 +367,7 @@ describe('an unread stream when a nested call ends', () => {
       expect(await settleAndCleanUp(outcome)).toBe('rejected with StreamLeftOpenError');
       expect(await ledger.committedLabels()).toEqual([]);
     },
+    { onlyOn: 'queryStreams' },
   );
 
   scenario(
@@ -374,6 +388,7 @@ describe('an unread stream when a nested call ends', () => {
       expect(await settleAndCleanUp(outcome)).toBe('resolved');
       expect(await ledger.committedLabels()).toEqual(['a']);
     },
+    { onlyOn: 'queryStreams' },
   );
 
   scenario(
@@ -393,6 +408,7 @@ describe('an unread stream when a nested call ends', () => {
       expect(await settleAndCleanUp(outcome)).toBe('rejected with StreamLeftOpenError');
       expect(await ledger.committedLabels()).toEqual([]);
     },
+    { onlyOn: 'queryStreams' },
   );
 });
 
@@ -449,6 +465,7 @@ describe('the query behind a stream fails half way (Postgres)', () => {
         committed: [],
       });
     },
+    { onlyOn: 'abortsTransactionOnStatementError' },
   );
 
   scenario(
@@ -479,5 +496,6 @@ describe('the query behind a stream fails half way (Postgres)', () => {
         committed: [],
       });
     },
+    { onlyOn: 'abortsTransactionOnStatementError' },
   );
 });

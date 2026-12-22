@@ -75,10 +75,10 @@ describe('one live DataSource, after an earlier one with the same name was destr
     added('§8'),
     async () => {
       const result = await runInTransaction(() =>
-        currentTransaction()?.manager.query('SELECT 1 AS one'),
+        currentTransaction()?.manager.query("SELECT 'ok' AS status"),
       );
 
-      expect(result).toEqual([{ one: 1 }]);
+      expect(result).toEqual([{ status: 'ok' }]);
     },
   );
 
@@ -94,6 +94,7 @@ describe('one live DataSource, after an earlier one with the same name was destr
 
       await expectTransactionalError(outcome, 'IsolationLevelMismatchError');
     },
+    { onlyOn: 'isolationStricterThanDefault' },
   );
 
   scenario(

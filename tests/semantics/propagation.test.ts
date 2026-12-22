@@ -1,6 +1,6 @@
 import { describe, expect } from 'vitest';
 
-import { change, same, scenario } from './support/intent';
+import { added, change, same, scenario } from './support/intent';
 import { useLedger } from './support/ledger';
 import { Abort, expectToAbort, expectTransactionalError, runWith } from './support/outcomes';
 import { byVersion, subject } from './support/subject';
@@ -187,16 +187,23 @@ describe('propagation inside an outer REQUIRED transaction', () => {
 
       expect(await ledger.committedLabels()).toEqual(['inner']);
     },
+    { onlyOn: 'connectionPool' },
   );
 
-  scenario('P18', 'the outer transaction resumes after a NOT_SUPPORTED call', same, async () => {
-    await insideOuterThatAborts(async () => {
-      await runWith('notSupported', () => ledger.write('suspended'));
-      expect(await writeAndCheckVisibleOutside('resumed')).toBe(false);
-    });
+  scenario(
+    'P18',
+    'the outer transaction resumes after a NOT_SUPPORTED call',
+    same,
+    async () => {
+      await insideOuterThatAborts(async () => {
+        await runWith('notSupported', () => ledger.write('suspended'));
+        expect(await writeAndCheckVisibleOutside('resumed')).toBe(false);
+      });
 
-    expect(await ledger.committedLabels()).toEqual(['suspended']);
-  });
+      expect(await ledger.committedLabels()).toEqual(['suspended']);
+    },
+    { onlyOn: 'connectionPool' },
+  );
 
   scenario(
     'P19',
@@ -212,6 +219,7 @@ describe('propagation inside an outer REQUIRED transaction', () => {
 
       expect(await ledger.committedLabels()).toEqual(['inner']);
     },
+    { onlyOn: 'connectionPool' },
   );
 
   scenario(
@@ -242,6 +250,7 @@ describe('propagation inside an outer REQUIRED transaction', () => {
         }),
       );
     },
+    { onlyOn: 'connectionPool' },
   );
 
   scenario(
@@ -257,5 +266,25 @@ describe('propagation inside an outer REQUIRED transaction', () => {
         }),
       );
     },
+  );
+});
+
+describe('propagation on a database with one connection', () => {
+  scenario(
+    'P23',
+    'queries from REQUIRES_NEW and NOT_SUPPORTED calls inside a transaction reject with SingleConnectionError, and the outer commits',
+    added('§5'),
+    async () => {
+      await runInTransaction(async () => {
+        await ledger.write('outer');
+        const requiresNew = runWith('requiresNew', () => ledger.write('requires new'));
+        await expectTransactionalError(requiresNew, 'SingleConnectionError');
+        const notSupported = runWith('notSupported', () => ledger.write('not supported'));
+        await expectTransactionalError(notSupported, 'SingleConnectionError');
+      });
+
+      expect(await ledger.committedLabels()).toEqual(['outer']);
+    },
+    { notOn: 'connectionPool' },
   );
 });

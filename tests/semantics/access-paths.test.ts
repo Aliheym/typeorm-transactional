@@ -155,7 +155,8 @@ describe('ways of reaching the database inside a transaction', () => {
     "a user's own QueryRunner with connect() first leaves nothing behind in the driver",
     same,
     async () => {
-      const driver = ledger.dataSource.driver as unknown as { connectedQueryRunners: unknown[] };
+      const driver = ledger.dataSource.driver as unknown as { connectedQueryRunners?: unknown[] };
+      const connectedQueryRunners = driver.connectedQueryRunners ?? [];
       const write = async () => {
         const queryRunner = ledger.dataSource.createQueryRunner();
         await queryRunner.connect();
@@ -169,9 +170,9 @@ describe('ways of reaching the database inside a transaction', () => {
         await runInTransaction(write);
 
         expect(await ledger.committedLabels()).toEqual(['a']);
-        expect(driver.connectedQueryRunners).toEqual([]);
+        expect(connectedQueryRunners).toEqual([]);
       } finally {
-        driver.connectedQueryRunners.length = 0;
+        connectedQueryRunners.length = 0;
       }
     },
   );
@@ -454,6 +455,7 @@ describe('ways of reaching the database inside a transaction', () => {
 
       expect(await ledger.committedLabels()).toEqual(['outer']);
     },
+    { onlyOn: 'isolationStricterThanDefault' },
   );
 
   scenario(
@@ -472,6 +474,7 @@ describe('ways of reaching the database inside a transaction', () => {
 
       expect(await ledger.committedLabels()).toEqual(['kept']);
     },
+    { onlyOn: 'isolationStricterThanDefault' },
   );
 
   scenario(
@@ -486,6 +489,7 @@ describe('ways of reaching the database inside a transaction', () => {
 
       await expectTransactionalError(outcome, 'IsolationLevelMismatchError');
     },
+    { onlyOn: 'isolationStricterThanDefault' },
   );
 
   scenario(
