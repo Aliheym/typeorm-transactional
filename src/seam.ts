@@ -3,9 +3,11 @@ import { assertCanQueryOutsideTransactions } from './connection';
 import { currentScope } from './context';
 import { dialectOf, fromTypeormIsolationLevel, type TypeormIsolationLevel } from './dialect';
 import { CrossDatabaseError } from './errors';
+import { connectionOfView } from './query-runner-view';
 import { describeDataSource, enlistsImplicitly } from './registry';
 import { runInTransaction } from './run-in-transaction';
 import {
+  enclosingTransactionHolds,
   findTransaction,
   runJoinChecks,
   type Scope,
@@ -13,9 +15,8 @@ import {
   type TransactionLookup,
 } from './scope';
 import type { CreateQueryRunner } from './transaction';
-import { runPlainTransactionInTurn } from './turns';
+import { type ManagerWork, runPlainTransactionInTurn } from './turns';
 
-type ManagerWork = (manager: EntityManager) => unknown;
 type ManagerTransaction = (
   isolationOrWork: TypeormIsolationLevel | ManagerWork,
   work?: ManagerWork,
@@ -75,6 +76,20 @@ const runAsNestedCall = (
 const prototypeTransactionOf = (manager: EntityManager) =>
   Reflect.get(Object.getPrototypeOf(manager), 'transaction') as ManagerTransaction;
 
+const isInTransaction = (runner: QueryRunner, dataSource: DataSource) =>
+  connectionOfView(runner) !== undefined ||
+  enclosingTransactionHolds(currentScope(), dataSource, () => true);
+
+const runPlainTransactionOutsideOthers = async (
+  dataSource: DataSource,
+  work: ManagerWork,
+  runTransaction: (work: ManagerWork) => Promise<unknown>,
+) => {
+  assertCanQueryOutsideTransactions(dataSource);
+
+  return runPlainTransactionInTurn(dataSource, work, runTransaction);
+};
+
 const transactionNestedInsideScopes = (dataSource: DataSource) =>
   function transaction(
     this: EntityManager,
@@ -91,13 +106,15 @@ const transactionNestedInsideScopes = (dataSource: DataSource) =>
     const nestsInsideScope = transaction !== undefined && !isBoundElsewhere && work !== undefined;
     if (nestsInsideScope) return runAsNestedCall(dataSource, work, isolation);
 
-    const runPlainTransaction = () =>
-      prototypeTransactionOf(this).call(this, isolationOrWork, maybeWork);
-    if (!dialectOf(dataSource).sharesOneQueryRunner) return runPlainTransaction();
+    const plainTransaction = prototypeTransactionOf(this).bind(this);
+    const continuesTransaction =
+      boundRunner !== undefined && isInTransaction(boundRunner, dataSource);
+    const takesTurns = dialectOf(dataSource).sharesOneQueryRunner && !continuesTransaction;
+    if (!takesTurns || !work) return plainTransaction(isolationOrWork, maybeWork);
 
-    assertCanQueryOutsideTransactions(dataSource);
-
-    return runPlainTransactionInTurn(dataSource, runPlainTransaction);
+    return runPlainTransactionOutsideOthers(dataSource, work, (workInTurn) =>
+      plainTransaction(isolation, workInTurn),
+    );
   };
 
 const routeQueryRunners = (dataSource: DataSource) => {
