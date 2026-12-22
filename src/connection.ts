@@ -10,6 +10,7 @@ import {
   toTypeormIsolationLevel,
   waitForTurnToTransact,
 } from './dialect';
+import { isObject } from './error-causes';
 import {
   ParallelSavepointError,
   SingleConnectionError,
@@ -109,6 +110,7 @@ export class TransactionConnection {
   holdsConnection = false;
   private ownLevel = 1;
   private firstFailedStatement: { error: unknown; level: number } | undefined;
+  private readonly raisedConflicts = new WeakSet<object>();
   private endedByDatabase: { error: unknown } | undefined;
   private commitSent = false;
   private endTurn = ignore;
@@ -141,6 +143,10 @@ export class TransactionConnection {
 
   get mayHaveCommitted() {
     return this.commitSent && !this.lostToConflict;
+  }
+
+  lostToConflictWith(causes: readonly object[]) {
+    return this.lostToConflict || causes.some((cause) => this.raisedConflicts.has(cause));
   }
 
   createQueryRunner(): QueryRunner {
@@ -192,6 +198,9 @@ export class TransactionConnection {
   }
 
   private recordFailedStatement(error: unknown) {
+    const isConflict = isObject(error) && this.dialect.isTransactionConflict(error);
+    if (isConflict) this.raisedConflicts.add(error);
+
     if (this.dialect.abortsOnFailedStatement) {
       this.firstFailedStatement ??= { error, level: transactionDepthOf(this.runner) };
     }

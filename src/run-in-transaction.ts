@@ -368,8 +368,10 @@ const delayBeforeNextAttempt = (
   const isRolledBackFailure = ending.failed && completion.status === 'rolledBack';
   if (!isRolledBackFailure || transaction.mayHaveCommitted) return undefined;
 
-  const { settings, lostToConflict } = transaction;
-  return delayBeforeRetry({ number: attempt, error: ending.error, settings, lostToConflict });
+  const { settings } = transaction;
+  const { error } = ending;
+  const lostToConflict = transaction.lostToConflictWith(error);
+  return delayBeforeRetry({ number: attempt, error, settings, lostToConflict });
 };
 
 const runInOwnTransaction = async <T>(call: Call<T>): Promise<T> => {
