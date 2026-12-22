@@ -11,7 +11,9 @@ import { IsolationLevel } from '../enums/isolation-level';
 import { Propagation } from '../enums/propagation';
 import { runInNewHookContext } from '../hooks';
 import { TransactionalError } from '../errors/transactional';
-import { warnNestedPropagationChanging } from '../deprecations';
+import { warnCaughtInnerFailureWillRollBack, warnNestedPropagationChanging } from '../deprecations';
+
+const transactionsWithFailedJoinedCalls = new WeakSet<EntityManager>();
 
 export interface WrapInTransactionOptions {
   /**
@@ -54,12 +56,25 @@ export const wrapInTransaction = <Fn extends (this: any, ...args: any[]) => Retu
     const runOriginal = () => fn.apply(this, args);
     const runWithNewHook = () => runInNewHookContext(context, runOriginal);
 
+    const joinTransaction = async (transaction: EntityManager) => {
+      try {
+        return await runOriginal();
+      } catch (error) {
+        transactionsWithFailedJoinedCalls.add(transaction);
+        throw error;
+      }
+    };
+
     const runWithNewTransaction = () => {
       const transactionCallback = async (entityManager: EntityManager) => {
         setEntityManagerByDataSourceName(context, connectionName, entityManager);
 
         try {
           const result = await runOriginal();
+
+          if (transactionsWithFailedJoinedCalls.has(entityManager)) {
+            warnCaughtInnerFailureWillRollBack();
+          }
 
           return result;
         } finally {
@@ -88,7 +103,7 @@ export const wrapInTransaction = <Fn extends (this: any, ...args: any[]) => Retu
             );
           }
 
-          return runOriginal();
+          return joinTransaction(currentTransaction);
 
         case Propagation.NESTED:
           warnNestedPropagationChanging();
@@ -116,7 +131,7 @@ export const wrapInTransaction = <Fn extends (this: any, ...args: any[]) => Retu
 
         case Propagation.REQUIRED:
           if (currentTransaction) {
-            return runOriginal();
+            return joinTransaction(currentTransaction);
           }
 
           return runWithNewTransaction();
@@ -125,7 +140,7 @@ export const wrapInTransaction = <Fn extends (this: any, ...args: any[]) => Retu
           return runWithNewTransaction();
 
         case Propagation.SUPPORTS:
-          return currentTransaction ? runOriginal() : runWithNewHook();
+          return currentTransaction ? joinTransaction(currentTransaction) : runWithNewHook();
       }
     });
   }

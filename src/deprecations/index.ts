@@ -22,3 +22,20 @@ export const warnNestedPropagationChanging = () =>
       'In 1.0 it will use a savepoint inside the current transaction instead. ' +
       'Use Propagation.REQUIRES_NEW to keep the current behaviour.',
   );
+
+export const warnCaughtInnerFailureWillRollBack = () =>
+  emitDeprecationWarningOnce(
+    'TYPEORM_TRANSACTIONAL_DEP003',
+    'typeorm-transactional: a transactional call that joined the current transaction failed, ' +
+      'the error was caught, and the transaction still committed. ' +
+      'In 1.0 such a failure marks the transaction rollback-only: it will roll back and the outer call will reject. ' +
+      'Use Propagation.REQUIRES_NEW for inner work that may fail without affecting the outer transaction.',
+  );
+
+export const warnHooksWillBeAwaited = () =>
+  emitDeprecationWarningOnce(
+    'TYPEORM_TRANSACTIONAL_DEP004',
+    'typeorm-transactional: transaction hooks currently run after the transactional call has resolved, ' +
+      'and async hooks are not awaited. ' +
+      'In 1.0 the call will wait for its hooks to finish before resolving, with an option to keep them in the background.',
+  );

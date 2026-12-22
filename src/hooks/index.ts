@@ -8,6 +8,7 @@ import {
   setHookInContext,
 } from '../common';
 import { StorageDriver } from '../storage/driver/interface';
+import { warnHooksWillBeAwaited } from '../deprecations';
 
 export const getTransactionalContextHook = (): EventEmitter => {
   const context = getTransactionalContext();
@@ -77,14 +78,21 @@ export const runInNewHookContext = async (context: StorageDriver, cb: () => unkn
   });
 };
 
+const getHookForRegistering = () => {
+  const hook = getTransactionalContextHook();
+  warnHooksWillBeAwaited();
+
+  return hook;
+};
+
 export const runOnTransactionCommit = (cb: () => void) => {
-  getTransactionalContextHook().once('commit', cb);
+  getHookForRegistering().once('commit', cb);
 };
 
 export const runOnTransactionRollback = (cb: (e: Error) => void) => {
-  getTransactionalContextHook().once('rollback', cb);
+  getHookForRegistering().once('rollback', cb);
 };
 
 export const runOnTransactionComplete = (cb: (e: Error | undefined) => void) => {
-  getTransactionalContextHook().once('end', cb);
+  getHookForRegistering().once('end', cb);
 };
