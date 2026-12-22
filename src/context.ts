@@ -1,6 +1,9 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 
+import { registerThisCopy } from './loaded-copies';
 import type { Scope } from './scope';
+
+registerThisCopy();
 
 const storage = new AsyncLocalStorage<Scope | undefined>();
 
