@@ -382,6 +382,25 @@ async createPost(message: string) {
 
 **Not awaiting queries.** A query that isn't awaited can run after the transaction has already finished, and then runs outside it. Await every query inside a transactional method.
 
+## Warning: the transaction will be rolled back
+
+On Postgres, a failed statement aborts the whole transaction. If your code catches that error and the transactional call returns normally, the commit at the end is silently turned into a rollback by the database: every change in the transaction is lost, yet the call resolves and `runOnTransactionCommit` hooks still run. This often happens when an insert hits a unique violation and the error is caught:
+
+```typescript
+@Transactional()
+async createUser(name: string) {
+  await this.auditRepository.save({ action: 'create-user', name });
+
+  try {
+    await this.userRepository.insert({ name });
+  } catch (error) {
+    // the audit row above is rolled back too
+  }
+}
+```
+
+From `0.6.1`, the library logs a `TYPEORM_TRANSACTIONAL_WARN001` warning each time this happens. Behaviour doesn't change; in `1.0` the call will reject instead. To fix it, rethrow the error, or run the statement that may fail with `Propagation.REQUIRES_NEW` (or inside `dataSource.manager.transaction()`, which uses a savepoint inside the current transaction) so its failure doesn't abort the outer transaction.
+
 ## Deprecation warnings
 
 From `0.6`, the library logs a Node.js `DeprecationWarning` for behaviour that changes in `1.0`. Each warning is logged once per process.

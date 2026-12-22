@@ -12,6 +12,8 @@ import { Propagation } from '../enums/propagation';
 import { runInNewHookContext } from '../hooks';
 import { TransactionalError } from '../errors/transactional';
 import { warnCaughtInnerFailureWillRollBack, warnNestedPropagationChanging } from '../deprecations';
+import { warnCommitWillRollBack } from '../warnings';
+import { trackFailedStatements } from './failed-statement-tracker';
 
 const transactionsWithFailedJoinedCalls = new WeakSet<EntityManager>();
 
@@ -68,16 +70,20 @@ export const wrapInTransaction = <Fn extends (this: any, ...args: any[]) => Retu
     const runWithNewTransaction = () => {
       const transactionCallback = async (entityManager: EntityManager) => {
         setEntityManagerByDataSourceName(context, connectionName, entityManager);
+        const statements = trackFailedStatements(dataSource, entityManager.queryRunner);
 
         try {
           const result = await runOriginal();
 
-          if (transactionsWithFailedJoinedCalls.has(entityManager)) {
+          if (statements.lastStatementFailed()) {
+            warnCommitWillRollBack();
+          } else if (transactionsWithFailedJoinedCalls.has(entityManager)) {
             warnCaughtInnerFailureWillRollBack();
           }
 
           return result;
         } finally {
+          statements.stop();
           setEntityManagerByDataSourceName(context, connectionName, null);
         }
       };

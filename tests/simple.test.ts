@@ -616,6 +616,84 @@ describe('Transactional', () => {
     });
   });
 
+  describe('A failed statement caught inside the transaction', () => {
+    const SILENT_ROLLBACK_WARNING = 'TYPEORM_TRANSACTIONAL_WARN001';
+
+    let emitWarning: jest.SpyInstance;
+
+    const silentRollbackWarnings = () =>
+      emitWarning.mock.calls.filter(([, options]) => options?.code === SILENT_ROLLBACK_WARNING);
+
+    const failingStatement = 'SELECT * FROM "table_that_does_not_exist"';
+    const runFailingStatement = () => dataSource.query(failingStatement);
+
+    beforeEach(() => {
+      emitWarning = jest.spyOn(process, 'emitWarning').mockImplementation(() => undefined);
+    });
+
+    afterEach(() => {
+      emitWarning.mockRestore();
+    });
+
+    it('warns every time Postgres will roll back the commit because an inner call failed', async () => {
+      const userRepository = new UserRepository(dataSource);
+      const runOuterCatchingInnerFailure = () =>
+        runInTransaction(async () => {
+          await userRepository.createUser('John Doe');
+
+          await runInTransaction(runFailingStatement).catch(() => undefined);
+        });
+
+      await expect(runOuterCatchingInnerFailure()).resolves.toBeUndefined();
+      await runOuterCatchingInnerFailure();
+
+      expect(silentRollbackWarnings()).toEqual([
+        [expect.stringContaining('rolled back'), { code: SILENT_ROLLBACK_WARNING }],
+        [expect.stringContaining('rolled back'), { code: SILENT_ROLLBACK_WARNING }],
+      ]);
+      expect(await userRepository.findUserByName('John Doe')).toBeNull();
+    });
+
+    it('warns when the failed statement was caught in the same call', async () => {
+      await runInTransaction(async () => {
+        await runFailingStatement().catch(() => undefined);
+      });
+
+      expect(silentRollbackWarnings()).toHaveLength(1);
+    });
+
+    it('does not warn when a savepoint recovered the transaction', async () => {
+      const userRepository = new UserRepository(dataSource);
+
+      await runInTransaction(async () => {
+        await dataSource.manager
+          .transaction((savepointManager) => savepointManager.query(failingStatement))
+          .catch(() => undefined);
+
+        await userRepository.createUser('John Doe');
+      });
+
+      expect(silentRollbackWarnings()).toHaveLength(0);
+      expect(await userRepository.findUserByName('John Doe')).not.toBeNull();
+    });
+
+    it('does not warn when the failure is rethrown, so the transaction rolls back anyway', async () => {
+      await expect(runInTransaction(runFailingStatement)).rejects.toThrow();
+
+      expect(silentRollbackWarnings()).toHaveLength(0);
+    });
+
+    it('does not warn for the outer transaction when a failed REQUIRES_NEW call is caught', async () => {
+      await runInTransaction(async () => {
+        await runInTransaction(runFailingStatement, {
+          propagation: Propagation.REQUIRES_NEW,
+        }).catch(() => undefined);
+      });
+
+      expect(silentRollbackWarnings()).toHaveLength(0);
+    });
+  });
+
   describe('Missing data source', () => {
     it('names addTransactionalDataSource in the error', () => {
       expect(() =>
