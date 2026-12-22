@@ -93,6 +93,7 @@
     "setup-test-db": "pnpm teardown-test-db; docker compose -f tests/docker-compose.yaml up -d --wait",
     "teardown-test-db": "docker compose -f tests/docker-compose.yaml down --remove-orphans -v",
     "test:semantics": "pnpm setup-test-db && vitest run --project semantics",
+    "coverage": "pnpm setup-test-db && scripts/coverage.sh",
     "pack:app": "pnpm build && scripts/unpack-library-into.sh",
     "test:app": "pnpm setup-test-db && scripts/test-app.sh"
   },
@@ -118,6 +119,7 @@
     "@types/better-sqlite3": "^9.6.0",
     "@types/node": "^22.20.8",
     "@types/pg": "^8.23.1",
+    "@vitest/coverage-v8": "^5.1.2",
     "better-sqlite3": "^13.2.0",
     "mysql2": "^3.27.0",
     "pg": "^8.23.1",

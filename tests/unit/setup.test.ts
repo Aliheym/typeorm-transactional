@@ -1,25 +1,19 @@
 import type { DataSource } from 'typeorm';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
   DataSourceNameTakenError,
+  disableTransactional,
   enableTransactional,
   runInTransaction,
   TransactionalNotEnabledError,
+  TransactionBeginError,
+  UnknownDataSourceError,
   UnsupportedDataSourceError,
 } from '../../src';
 import { registrationOf } from '../../src/registry';
 import { disableTransactionalOnceDestroyed } from '../../src/setup';
-
-const fakeDataSource = () =>
-  ({
-    options: { type: 'postgres' },
-    isInitialized: false,
-    createQueryRunner: () => undefined,
-    destroy: async () => undefined,
-    createEntityManager: () => ({ transaction: async () => undefined }),
-    manager: { transaction: async () => undefined },
-  }) as unknown as DataSource & { isInitialized: boolean };
+import { fakeDataSource } from './fake-data-source';
 
 describe('setup', () => {
   it('rejects a transactional call before running it when no DataSource is enabled', async () => {
@@ -31,6 +25,37 @@ describe('setup', () => {
       }),
     ).rejects.toBeInstanceOf(TransactionalNotEnabledError);
     expect(ran).toBe(false);
+  });
+
+  it('rejects a call that passes a DataSource with no transactions enabled, before running it', async () => {
+    const enabled = fakeDataSource();
+    enableTransactional(enabled);
+    const work = vi.fn();
+
+    const outcome = runInTransaction(work, { dataSource: fakeDataSource() });
+
+    await expect(outcome).rejects.toBeInstanceOf(UnknownDataSourceError);
+    expect(work).not.toHaveBeenCalled();
+    disableTransactional(enabled);
+  });
+
+  it('refuses readOnly on a database it cannot enforce it on, before writing anything', async () => {
+    const query = vi.fn();
+    const mssql = {
+      ...fakeDataSource(),
+      options: { type: 'mssql' },
+      createQueryRunner: () => ({ query, transactionDepth: 0, release: async () => undefined }),
+    } as unknown as DataSource;
+    enableTransactional(mssql);
+
+    const outcome = runInTransaction(() => mssql.createQueryRunner().query('INSERT'), {
+      readOnly: true,
+    });
+
+    await expect(outcome).rejects.toBeInstanceOf(TransactionBeginError);
+    await expect(outcome).rejects.toThrow('readOnly transactions are not supported on mssql');
+    expect(query).not.toHaveBeenCalled();
+    disableTransactional(mssql);
   });
 
   it('refuses MongoDB DataSources', () => {
@@ -70,5 +95,14 @@ describe('disableTransactionalOnceDestroyed()', () => {
     enableTransactional(dataSource, { name: 'closing' });
     await dataSource.destroy();
     expect(registrationOf(dataSource)).toBeDefined();
+  });
+
+  it('disables a DataSource that is not initialized right away', () => {
+    const dataSource = fakeDataSource();
+    enableTransactional(dataSource, { name: 'closed' });
+
+    disableTransactionalOnceDestroyed(dataSource);
+
+    expect(registrationOf(dataSource)).toBeUndefined();
   });
 });

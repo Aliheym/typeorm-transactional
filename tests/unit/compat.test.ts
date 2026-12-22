@@ -107,6 +107,12 @@ describe('getTransactionalContext()', () => {
     expect(seenByInnerCall).toBe('acme');
     expect(context.active).toBe(false);
   });
+
+  it('refuses to set a value outside a call, where it would be lost', () => {
+    const context = getTransactionalContext();
+
+    expect(() => context.set('tenant', 'acme')).toThrow(/outside a transactional call/);
+  });
 });
 
 describe('wrapping functions', () => {
