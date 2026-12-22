@@ -34,6 +34,10 @@ async function copyPage() {
 
 <template>
   <button type="button" class="copy-page" title="Copy this page as Markdown" @click="copyPage">
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <rect x="9" y="9" width="12" height="12" rx="2.5" />
+      <path d="M5 15H4.5A1.5 1.5 0 0 1 3 13.5v-9A1.5 1.5 0 0 1 4.5 3h9A1.5 1.5 0 0 1 15 4.5V5" />
+    </svg>
     <span aria-live="polite">{{ label }}</span>
   </button>
 </template>
@@ -43,19 +47,31 @@ async function copyPage() {
   position: relative;
   z-index: 1;
   float: right;
-  margin: 4px 0 8px 16px;
-  padding: 0 12px;
-  border: 1px solid var(--vp-c-divider);
-  border-radius: 8px;
-  line-height: 30px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 4px -8px 0 16px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  line-height: 20px;
   font-size: 13px;
   font-weight: 500;
   color: var(--vp-c-text-2);
-  transition: color 0.25s, border-color 0.25s;
+  transition: color 0.25s, background-color 0.25s;
 }
 
 .copy-page:hover {
-  border-color: var(--vp-c-brand-1);
-  color: var(--vp-c-brand-1);
+  background-color: var(--vp-c-default-soft);
+  color: var(--vp-c-text-1);
+}
+
+svg {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 </style>
