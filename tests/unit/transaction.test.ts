@@ -1,17 +1,9 @@
-import type { DataSource } from 'typeorm';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import type { TransactionOptions } from '../../src/options';
 import { disableTransactional, enableTransactional } from '../../src/setup';
 import { Transaction } from '../../src/transaction';
-
-const fakeDataSource = () =>
-  ({
-    options: { type: 'postgres' },
-    createQueryRunner: () => undefined,
-    createEntityManager: () => ({ transaction: async () => undefined }),
-    manager: { transaction: async () => undefined },
-  }) as unknown as DataSource;
+import { fakeDataSource } from './fake-data-source';
 
 describe('Transaction settings', () => {
   const dataSource = fakeDataSource();
