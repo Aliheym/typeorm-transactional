@@ -7,7 +7,13 @@ import {
   SubscriberFailure,
   useLedgers,
 } from './support/ledger';
-import { Abort, expectToAbort, expectTransactionalError, swallow } from './support/outcomes';
+import {
+  Abort,
+  expectToAbort,
+  expectTransactionalError,
+  swallow,
+  writeThenFailWith,
+} from './support/outcomes';
 import { byVersion, forVersion, subject } from './support/subject';
 
 const { runInTransaction } = subject;
@@ -182,6 +188,28 @@ describe('ways of reaching the database inside a transaction', () => {
   );
 
   scenario(
+    'A56',
+    'a transaction on a QueryRunner created before the call keeps its own connection and commits',
+    same,
+    async () => {
+      const queryRunner = ledger.dataSource.createQueryRunner();
+      try {
+        await expectToAbort(async () => {
+          await ledger.write('outer');
+          await queryRunner.manager.transaction((manager) =>
+            manager.insert('Entry', { label: 'own connection' }),
+          );
+        });
+      } finally {
+        await queryRunner.release();
+      }
+
+      expect(await ledger.committedLabels()).toEqual(['own connection']);
+    },
+    { onlyOn: 'connectionPool' },
+  );
+
+  scenario(
     'A13',
     'the transaction touches a second registered DataSource after the default one',
     change(
@@ -215,6 +243,19 @@ describe('ways of reaching the database inside a transaction', () => {
       await expectToAbort(() => second.write('a'));
 
       expect(await second.committedLabels()).toEqual(byVersion({ '0.6': ['a'], '1.0': [] }));
+    },
+  );
+
+  scenario(
+    'A53',
+    'parallel first queries on two DataSources: one is refused and nothing is saved in either',
+    added('§8'),
+    async () => {
+      const outcome = runInTransaction(() => Promise.all([ledger.write('a'), second.write('b')]));
+
+      await expectTransactionalError(outcome, 'CrossDatabaseError');
+      expect(await ledger.committedLabels()).toEqual([]);
+      expect(await second.committedLabels()).toEqual([]);
     },
   );
 
@@ -254,6 +295,26 @@ describe('ways of reaching the database inside a transaction', () => {
           },
           { dataSource: 'second' },
         );
+      });
+
+      expect(await ledger.committedLabels()).toEqual([]);
+      expect(await second.committedLabels()).toEqual(['a']);
+    },
+  );
+
+  scenario(
+    'A54',
+    'a NOT_SUPPORTED call named on the second DataSource leaves the transaction on the first active',
+    same,
+    async () => {
+      const writeToBoth = async () => {
+        await second.write('a');
+        await runInTransaction(() => ledger.write('inner'));
+      };
+
+      await expectToAbort(async () => {
+        await ledger.write('outer');
+        await runInTransaction(writeToBoth, { propagation: 'notSupported', dataSource: 'second' });
       });
 
       expect(await ledger.committedLabels()).toEqual([]);
@@ -544,6 +605,22 @@ describe('ways of reaching the database inside a transaction', () => {
       });
 
       await expect(outcome).rejects.toMatchObject({ message: 'start' });
+    },
+  );
+
+  scenario(
+    'A55',
+    'when rolling back a failed NESTED call also fails, the caller still gets the original error',
+    added('§5'),
+    async () => {
+      const outcome = runInTransaction(async () => {
+        await ledger.write('outer');
+        failNextTransactionRollback();
+        await writeThenFailWith(ledger, 'nested', 'inner');
+      });
+
+      await expect(outcome).rejects.toBeInstanceOf(Abort);
+      expect(await ledger.committedLabels()).toEqual([]);
     },
   );
 });

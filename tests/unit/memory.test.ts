@@ -2,7 +2,6 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { setImmediate as nextMacrotask } from 'node:timers/promises';
 import { setFlagsFromString } from 'node:v8';
 import { runInNewContext } from 'node:vm';
-import type { DataSource } from 'typeorm';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { currentScope } from '../../src/context';
@@ -12,6 +11,7 @@ import type { Propagation } from '../../src/options';
 import { runInTransaction } from '../../src/run-in-transaction';
 import { disableTransactional, enableTransactional } from '../../src/setup';
 import { disableTransactionalTesting, enableTransactionalTesting } from '../../src/testing';
+import { fakeDataSource } from './fake-data-source';
 
 setFlagsFromString('--expose-gc');
 const collectGarbage = runInNewContext('gc') as () => void;
@@ -26,14 +26,6 @@ const isCollected = async (reference: WeakRef<object>) => {
 };
 
 const ignore = () => {};
-
-const fakeDataSource = () =>
-  ({
-    options: { type: 'postgres' },
-    createQueryRunner: () => undefined,
-    createEntityManager: () => ({ transaction: async () => undefined }),
-    manager: { transaction: async () => undefined },
-  }) as unknown as DataSource;
 
 const keepContext = () => {
   const runInContext = AsyncLocalStorage.snapshot();

@@ -40,6 +40,15 @@ jobs:
       - name: Build
         run: pnpm build
 
+      - name: Check that public API changes are committed to api/
+        run: |
+          node scripts/api-report.mjs
+          git add --intent-to-add api
+          git diff --exit-code HEAD -- api || {
+            echo "::error::The public API changed. If you meant it, run 'pnpm api:report' and commit api/."
+            exit 1
+          }
+
       - name: Pack
         run: pnpm pack --pack-destination "$RUNNER_TEMP"
 
@@ -58,6 +67,9 @@ jobs:
           node package-entry-smoke-test.mjs typeorm-transactional typeorm-transactional/compat typeorm-transactional/testing
           npm install --no-audit --no-fund @nestjs/common@^12 @nestjs/core@^12 @nestjs/typeorm@^12 reflect-metadata rxjs
           node package-entry-smoke-test.mjs typeorm-transactional/nest typeorm-transactional/nest/testing
+
+      - name: Compile against the published types with TypeScript 5.0 to latest
+        run: scripts/check-published-types.sh "$RUNNER_TEMP"/typeorm-transactional-*.tgz
 
       - name: Check the TypeORM peer dependency range
         run: scripts/check-typeorm-peer-range.sh "$RUNNER_TEMP"/typeorm-transactional-*.tgz
@@ -225,6 +237,33 @@ jobs:
           TEST_SUBJECT: ${{ matrix.subject }}
           TEST_DATABASE: ${{ matrix.database }}
           TEST_STORAGE_DRIVER: ${{ matrix.storageDriver }}
+
+  coverage:
+    name: Coverage report
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.x'
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Measure coverage
+        run: pnpm coverage
+
+      - name: Show the report
+        run: |
+          {
+            echo '```'
+            cat coverage/report.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
   apps:
     name: ${{ matrix.app }} / ${{ matrix.runtime }}

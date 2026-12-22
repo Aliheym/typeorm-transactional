@@ -1,6 +1,5 @@
 import 'reflect-metadata';
 
-import type { DataSource } from 'typeorm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { isTransactionalError } from '../../src/errors';
@@ -8,14 +7,7 @@ import { afterCommit } from '../../src/hooks';
 import { disableTransactional, enableTransactional } from '../../src/setup';
 import { SkipTransactional, Transactional } from '../../src/transactional';
 import { wrapInTransaction } from '../../src/wrap-in-transaction';
-
-const fakeDataSource = () =>
-  ({
-    options: { type: 'postgres' },
-    createQueryRunner: () => undefined,
-    createEntityManager: () => ({ transaction: async () => undefined }),
-    manager: { transaction: async () => undefined },
-  }) as unknown as DataSource;
+import { fakeDataSource } from './fake-data-source';
 
 const runsInScope = () => {
   try {
