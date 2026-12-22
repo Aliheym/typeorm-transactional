@@ -98,7 +98,7 @@ Say which one you mean: `currentTransaction('reporting')`.
 
 `ParallelSavepointError`. Two `nested` calls, or two `dataSource.transaction()` calls, ran at the same time in one transaction.
 
-Run them one after another. If they don't depend on each other, `requiresNew` works in parallel.
+Maybe an `await` is missing. Run them one after another. If they don't depend on each other, `requiresNew` works in parallel.
 
 ### `TRANSACTIONAL_ALREADY_FINISHED`
 
@@ -126,9 +126,11 @@ This one has a chapter of its own: [Errors and rollback](./errors-and-rollback.m
 
 ### `TRANSACTIONAL_UNFINISHED_SAVEPOINT`
 
-`UnfinishedSavepointError`. Your code called `startTransaction()` on a query runner, and never ended it. The transaction was rolled back.
+`UnfinishedSavepointError`. Your function returned while a part of its transaction was still open. The transaction was rolled back.
 
-Call `commitTransaction()` or `rollbackTransaction()` for each one, or use [`nested`](./propagation.md#undoing-only-a-part), which does it for you.
+Most likely there's an `await` missing before a `dataSource.transaction()` or a `nested` call. If your function shouldn't wait for that work, run it with [`requiresNew`](./propagation.md).
+
+It also happens when your code calls `startTransaction()` on a query runner and never ends it. Call `commitTransaction()` or `rollbackTransaction()` for each one.
 
 ### `TRANSACTIONAL_STREAM_LEFT_OPEN`
 

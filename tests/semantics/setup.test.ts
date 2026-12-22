@@ -1,8 +1,9 @@
 import { describe, expect } from 'vitest';
 
 import { added, scenario } from './support/intent';
+import { createLatch } from './support/latch';
 import { useLedgers } from './support/ledger';
-import { expectToAbort, expectTransactionalError } from './support/outcomes';
+import { expectToAbort, expectTransactionalError, swallow } from './support/outcomes';
 import { type IsolationLevel, type Propagation, subject } from './support/subject';
 
 const { runInTransaction } = subject;
@@ -104,6 +105,34 @@ describe('enabling transactions on a DataSource', () => {
       });
 
       await expectTransactionalError(outcome, 'UnfinishedSavepointError');
+      expect(await ledger.committedLabels()).toEqual([]);
+    },
+  );
+
+  scenario(
+    'S13',
+    'returning before a dataSource.transaction() has finished rejects with a hint about the missing await',
+    added('§5'),
+    async () => {
+      const callReturned = createLatch();
+      const wrote = createLatch();
+      let leftRunning: Promise<unknown> | undefined;
+      const outcome = runInTransaction(async () => {
+        await ledger.write('outer');
+        leftRunning = ledger.dataSource.transaction(async (manager) => {
+          await manager.insert('Entry', { label: 'inner' });
+          wrote.open();
+          await callReturned.opened;
+        });
+        await wrote.opened;
+      });
+
+      const error = await expectTransactionalError(outcome, 'UnfinishedSavepointError');
+      callReturned.open();
+      await swallow(leftRunning as Promise<unknown>);
+
+      expect(error.message).toContain('await');
+      expect(error.message).toContain('dataSource.transaction()');
       expect(await ledger.committedLabels()).toEqual([]);
     },
   );
