@@ -1,6 +1,7 @@
 import type { DataSource, QueryRunner } from 'typeorm';
 
 import { currentScope } from './context';
+import { isInsideWorkOf, runAsWorkOf } from './database-work';
 import { type TransactionDetails, traceSavepoint, traceTransaction } from './diagnostics';
 import {
   type Dialect,
@@ -21,7 +22,7 @@ import {
 import { assertJoinableIsolation } from './isolation';
 import { isReadable, OpenStreams } from './open-streams';
 import type { TransactionDefaults } from './options';
-import { connectionOfView, QueryRunnerView } from './query-runner-view';
+import { connectionOfView, keepInsideCall, QueryRunnerView } from './query-runner-view';
 import { describeDataSource, nameOf } from './registry';
 import type { SavepointLayer } from './savepoint-layer';
 import {
@@ -31,7 +32,7 @@ import {
   transactionDepthOf,
 } from './savepoint-stack';
 import { enclosingTransactionHolds, isInsideLayer, savepointLayersFor } from './scope';
-import type { Outcome, Transaction } from './transaction';
+import type { CreateQueryRunner, Outcome, Transaction } from './transaction';
 import { CallTurn } from './turns';
 
 type AnyMethod = (...args: unknown[]) => unknown;
@@ -100,6 +101,7 @@ const savepointEndings = { commit: 'release', rollback: 'rollback' } as const;
 
 export class TransactionConnection {
   readonly details: TransactionDetails;
+  readonly initialData: QueryRunner['data'];
   private readonly dialect: Dialect;
   private readonly savepoints: SavepointStack;
   private readonly inFlight = new Set<Promise<unknown>>();
@@ -121,6 +123,7 @@ export class TransactionConnection {
     private readonly dataSource: DataSource,
     private readonly runner: QueryRunner,
     private readonly settings: TransactionDefaults,
+    private readonly createRunner: CreateQueryRunner,
   ) {
     this.dialect = dialectOf(dataSource);
     this.details = {
@@ -130,10 +133,48 @@ export class TransactionConnection {
       readOnly: settings.readOnly ?? false,
     };
     this.savepoints = new SavepointStack(runner, callerIsInside);
+    this.initialData = runner.data;
   }
 
   get isFinished() {
     return this.transaction.isFinished;
+  }
+
+  private get toleratesLateWork() {
+    return this.transaction.tolerances.lateQuery !== undefined;
+  }
+
+  get acceptsLateWork() {
+    return this.isFinished && this.toleratesLateWork && !this.endMayWaitForCaller;
+  }
+
+  // Late work waits for the end of the transaction, so the end must never wait for late work.
+  private get endMayWaitForCaller() {
+    if (this.transaction.isReleased) return false;
+
+    return this.openStreams.areOpen || isInsideWorkOf(this.transaction);
+  }
+
+  get isShared() {
+    return this.dialect.sharesOneQueryRunner;
+  }
+
+  createLateRunner() {
+    this.transaction.tolerances.lateQuery?.();
+
+    return this.createRunner();
+  }
+
+  waitForEnd() {
+    return this.transaction.waitForEnd();
+  }
+
+  assertCanQueryOutside() {
+    assertCanQueryOutsideTransactions(this.dataSource);
+  }
+
+  private runWork<T>(work: () => Promise<T>) {
+    return this.toleratesLateWork ? runAsWorkOf(this.transaction, work) : work();
   }
 
   get isUsed() {
@@ -161,7 +202,7 @@ export class TransactionConnection {
   }
 
   get exposedQueryRunner() {
-    this.exposedView ??= this.createView();
+    this.exposedView ??= keepInsideCall(this.createView());
 
     return this.exposedView;
   }
@@ -286,7 +327,7 @@ export class TransactionConnection {
   private async track<T>(work: () => Promise<T>): Promise<T> {
     this.transaction.assertNotFinished();
 
-    const operation = work();
+    const operation = this.runWork(work);
     this.inFlight.add(operation);
 
     try {
@@ -377,7 +418,7 @@ export class TransactionConnection {
     if (!begun) return;
 
     try {
-      await this.whileEndingCall(() => this.finishTransaction(outcome));
+      await this.runWork(() => this.whileEndingCall(() => this.finishTransaction(outcome)));
     } finally {
       await this.release();
     }

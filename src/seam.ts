@@ -5,7 +5,7 @@ import { dialectOf, fromTypeormIsolationLevel, type TypeormIsolationLevel } from
 import { CrossDatabaseError } from './errors';
 import { exposeRunner, runnerBoundTo } from './exposed-runner';
 import { replaceOwnProperty, restoreAll } from './own-property';
-import { connectionOfView } from './query-runner-view';
+import { connectionOfView, keepInsideCall } from './query-runner-view';
 import { describeDataSource, enlistsImplicitly } from './registry';
 import { runInTransaction } from './run-in-transaction';
 import {
@@ -48,7 +48,7 @@ const runAsNestedCall = (
   work: ManagerWork,
   isolation: TypeormIsolationLevel,
 ) => {
-  const managerInsideCall = () => dataSource.createQueryRunner().manager;
+  const managerInsideCall = () => keepInsideCall(dataSource.createQueryRunner()).manager;
 
   return runInTransaction(() => work(managerInsideCall()), {
     propagation: 'nested',

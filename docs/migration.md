@@ -61,7 +61,7 @@ Do you import from inside the package, such as `typeorm-transactional/dist/...`?
 
 That's usually what you wanted all along. If a query must stay outside, put it in a `REQUIRES_NEW` or `NOT_SUPPORTED` call.
 
-**Every `dataSource.transaction()` inside a call needs an `await`.** In 0.x it was a separate transaction, so nobody noticed when you didn't wait for it. Now it's a part of your call, and the call fails if it returns first. Add the `await`, or give that work a transaction of its own:
+**Every `dataSource.transaction()` inside a call needs an `await`.** In 0.x it was a separate transaction, so nobody noticed when you didn't wait for it. Now it's a part of your call, and the call fails if it returns first. The same goes for an event listener that calls it while your transaction is open. Add the `await`, or give that work a transaction of its own:
 
 ```ts
 void dataSource.transaction((manager) => saveHistory(manager)); // [!code --]
@@ -74,7 +74,7 @@ void runInTransaction(() => saveHistory(dataSource.manager), { // [!code ++]
 
 **`cls-hooked` is gone.** The library always uses `AsyncLocalStorage`, and `storageDriver` does nothing.
 
-**On SQLite**, `REQUIRES_NEW` and `NOT_SUPPORTED` are rejected inside a transaction, because there is only [one connection](./databases.md#sqlite).
+**On SQLite**, `REQUIRES_NEW` and `NOT_SUPPORTED` are rejected inside a transaction, because there is only [one connection](./databases.md#sqlite). A `save()` that nobody waited for may also be rejected when its transaction ends first. Move it into a commit hook, as shown [below](#when-an-event-listener-queries-the-database).
 
 ::: warning Your own queue for SQLite
 Some apps put `dataSource.transaction()` in a queue, so that transactions don't mix on SQLite. Remove that queue in this step. The library has its own now, and two queues can end up waiting for each other forever.
@@ -110,7 +110,7 @@ Each one has a switch. Turn off one, run your tests, fix what breaks, and go on 
 
 The full warning codes start with `TYPEORM_TRANSACTIONAL_`.
 
-Let's look at the two that you're most likely to meet.
+Let's look at the three that you're most likely to meet.
 
 ### When you catch an error
 
@@ -125,6 +125,33 @@ If you really need the old result, there's an option for it in the new API. Put 
 In 0.x, nobody waited for your hooks. Now your call returns when they're done, so a slow hook makes a slow call. If you don't want to wait, you'll be able to say so in step 3: `afterCommit(hook, { background: true })`.
 
 There's a good side to it. An error in a hook used to crash the process if nobody caught it. Now it goes to [`onHookError`](./hooks.md#when-a-hook-fails).
+
+### When an event listener queries the database
+
+Do you emit events inside a transaction? `emit` doesn't wait for its listeners:
+
+```ts
+@Transactional()
+async placeOrder(item: string) {
+  const order = await this.orders.save({ item });
+  this.eventEmitter.emit('order.placed', order.id);
+}
+```
+
+The transaction can end while a listener is still working. With `allowLateWork` off, its next query is rejected. `placeOrder` still succeeds, and often only your log shows the error. Your tests may not notice, so search the project for `emit(`.
+
+It's worth doing even before you turn the switch off. A `save()` that is halfway through when the transaction ends is rejected with either setting, as it was in 0.x.
+
+Emit the event once the order is saved for good:
+
+```ts
+this.eventEmitter.emit('order.placed', order.id); // [!code --]
+runOnTransactionCommit(() => { // [!code ++]
+  this.eventEmitter.emit('order.placed', order.id); // [!code ++]
+}); // [!code ++]
+```
+
+Now the listener always finds the order, and nobody hears about an order that was rolled back.
 
 ## Step 3: Move to the new API
 

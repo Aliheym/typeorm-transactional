@@ -41,6 +41,7 @@ export class Transaction implements RollbackUnit {
   private readonly connections = new Map<DataSource, TransactionConnection>();
   private readonly ownSettings: TransactionDefaults;
   private finished = false;
+  private ending: Promise<void> | undefined;
   readonly hooks = new HookCollection();
   rollbackOnly: RollbackOnly | undefined;
 
@@ -153,7 +154,13 @@ export class Transaction implements RollbackUnit {
     const usesReplica = settings.replica && settings.readOnly && dataSource.driver.isReplicated;
     const runner = createQueryRunner(usesReplica ? 'slave' : 'master');
 
-    const connection = new TransactionConnection(this, dataSource, runner, settings);
+    const connection = new TransactionConnection(
+      this,
+      dataSource,
+      runner,
+      settings,
+      createQueryRunner,
+    );
     this.connections.set(dataSource, connection);
 
     return connection;
@@ -173,9 +180,19 @@ export class Transaction implements RollbackUnit {
     this.claimedBy = dataSource;
   }
 
+  async waitForEnd() {
+    await this.ending?.catch(() => {});
+  }
+
   async finish(outcome: Outcome) {
     this.finished = true;
 
-    await endEach(this.connections.values(), (connection) => connection.end(outcome));
+    this.ending = endEach(this.connections.values(), (connection) => connection.end(outcome));
+
+    try {
+      await this.ending;
+    } finally {
+      this.ending = undefined;
+    }
   }
 }

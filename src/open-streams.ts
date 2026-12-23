@@ -28,6 +28,10 @@ const destroyAll = (streams: Readable[]) => {
 export class OpenStreams {
   private readonly streams = new Map<Readable, WatchedStream>();
 
+  get areOpen() {
+    return this.streams.size > 0;
+  }
+
   watch(stream: Readable, openedAtLevel: number) {
     const settled = new Promise<void>((resolve) => {
       stream.once('close', () => {

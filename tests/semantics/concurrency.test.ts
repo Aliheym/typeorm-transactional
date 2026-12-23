@@ -1,8 +1,7 @@
-import type { EntitySubscriberInterface } from 'typeorm';
 import { describe, expect } from 'vitest';
 import { added, change, same, scenario } from './support/intent';
 import { createBarrier, createLatch, nextMacrotask } from './support/latch';
-import { type Ledger, useLedger } from './support/ledger';
+import { useLedger, withSubscriber } from './support/ledger';
 import {
   Abort,
   expectToAbort,
@@ -21,20 +20,6 @@ const ledger = useLedger();
 
 const macrotasks = async (count: number) => {
   for (let passed = 0; passed < count; passed += 1) await nextMacrotask();
-};
-
-const withSubscriber = async (
-  { dataSource }: Ledger,
-  subscriber: EntitySubscriberInterface,
-  body: () => Promise<unknown>,
-) => {
-  dataSource.subscribers.push(subscriber);
-
-  try {
-    await body();
-  } finally {
-    dataSource.subscribers.splice(dataSource.subscribers.indexOf(subscriber), 1);
-  }
 };
 
 const runSiblings = (propagation: Propagation) =>

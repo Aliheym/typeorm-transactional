@@ -149,3 +149,17 @@ export const useLedgers = <Name extends string>(...names: Name[]) => {
 };
 
 export const useLedger = () => useLedgers('default').default;
+
+export const withSubscriber = async (
+  { dataSource }: Ledger,
+  subscriber: EntitySubscriberInterface,
+  body: () => Promise<unknown>,
+) => {
+  dataSource.subscribers.push(subscriber);
+
+  try {
+    await body();
+  } finally {
+    dataSource.subscribers.splice(dataSource.subscribers.indexOf(subscriber), 1);
+  }
+};

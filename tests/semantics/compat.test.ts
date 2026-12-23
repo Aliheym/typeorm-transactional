@@ -1,3 +1,5 @@
+import { Writable } from 'node:stream';
+import type { EntityManager, EntitySubscriberInterface, QueryRunner } from 'typeorm';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { enableTransactional, runInTransaction as runInCoreTransaction } from '../../src';
@@ -11,7 +13,12 @@ import {
 } from '../../src/compat';
 import { database, databaseHas } from './support/database';
 import { createLatch, nextMacrotask } from './support/latch';
-import { useLedgers } from './support/ledger';
+import {
+  failNextTransactionStart,
+  SubscriberFailure,
+  useLedgers,
+  withSubscriber,
+} from './support/ledger';
 import {
   Abort,
   expectTransactionalError,
@@ -203,6 +210,376 @@ describe.runIf(subject.name === 'compat')('typeorm-transactional/compat', () => 
         expect(await ledger.committedLabels()).toEqual(['late']);
       },
     );
+
+    describe('with a query runner it got before the end', () => {
+      const runAfterEnd = async <T>(
+        lateWork: (runner: QueryRunner) => Promise<T>,
+        useBeforeEnd: (runner: QueryRunner) => unknown = () => undefined,
+      ) => {
+        const finished = createLatch();
+        let late: Promise<T> | undefined;
+
+        await runInTransaction(async () => {
+          const runner = ledger.dataSource.createQueryRunner();
+          await ledger.write('outer');
+          useBeforeEnd(runner);
+          late = finished.opened.then(() => lateWork(runner)).finally(() => runner.release());
+        });
+        finished.open();
+
+        return late;
+      };
+
+      it('a read that TypeORM splits into two queries sees the committed rows', async () => {
+        let listener: Promise<[unknown[], number]> | undefined;
+
+        await runInTransaction(async () => {
+          await ledger.write('outer');
+          listener = ledger.repository.findAndCount({ take: 1 });
+        });
+
+        expect(await listener).toMatchObject([[{ label: 'outer' }], 1]);
+      });
+
+      it.runIf(databaseHas('connectionPool'))(
+        'changing a saved row commits in a transaction of its own',
+        async () => {
+          let listener: Promise<unknown> | undefined;
+
+          await runInTransaction(async () => {
+            const entry = await ledger.repository.save({ label: 'outer' });
+            listener = ledger.repository.save({ id: entry.id, label: 'changed' });
+          });
+          await listener;
+
+          expect(await ledger.committedLabels()).toEqual(['changed']);
+        },
+      );
+
+      it.runIf(databaseHas('connectionPool'))('a late transaction can be rolled back', async () => {
+        await runAfterEnd(async (runner) => {
+          await runner.startTransaction();
+          await runner.manager.insert('Entry', { label: 'late' });
+          expect(runner.isTransactionActive).toBe(true);
+          await runner.rollbackTransaction();
+          expect(runner.isTransactionActive).toBe(false);
+        });
+
+        expect(await ledger.committedLabels()).toEqual(['outer']);
+      });
+
+      it('late work gives its connections back', async () => {
+        const labels = Array.from({ length: 30 }, (_, index) => `late ${index}`);
+
+        for (const label of labels) {
+          await runInTransaction(async () => {
+            void ledger.repository.findAndCount();
+          });
+          await ledger.write(label);
+        }
+
+        expect(await ledger.committedLabels()).toHaveLength(30);
+      });
+
+      it.runIf(databaseHas('queryStreams'))('a late stream can be read to its end', async () => {
+        const labels = await runAfterEnd(async (runner) => {
+          const seen: string[] = [];
+          const stream = await runner.stream('SELECT label FROM ledger');
+          for await (const { label } of stream) seen.push(label);
+
+          return seen;
+        });
+
+        expect(labels).toEqual(['outer']);
+      });
+
+      it.runIf(databaseHas('connectionPool'))(
+        'a late transaction that fails to start leaves its connection clean',
+        async () => {
+          const outcome = runAfterEnd((runner) => {
+            failNextTransactionStart();
+
+            return runner.manager.save('Entry', { label: 'late' });
+          });
+
+          await expect(outcome).rejects.toBeInstanceOf(SubscriberFailure);
+          await Promise.all(['a', 'b', 'c'].map((label) => ledger.write(label)));
+          expect(await ledger.committedLabels()).toEqual(['a', 'b', 'c', 'outer']);
+        },
+      );
+
+      it.each<[string, (use: (manager: EntityManager) => void) => Promise<unknown>]>([
+        [
+          'a manager of dataSource.transaction()',
+          (use) => ledger.dataSource.transaction(async (manager) => use(manager)),
+        ],
+        [
+          'a query runner that was released',
+          async (use) => {
+            const runner = ledger.dataSource.createQueryRunner();
+            use(runner.manager);
+            await runner.release();
+          },
+        ],
+      ])('%s is not usable after the end', async (_, provideManager) => {
+        const finished = createLatch();
+        let late: Promise<unknown> = Promise.resolve();
+
+        await runInTransaction(() =>
+          provideManager((manager) => {
+            late = finished.opened.then(() => manager.insert('Entry', { label: 'late' }));
+          }),
+        );
+        finished.open();
+
+        await expectTransactionalError(late, 'TransactionAlreadyFinishedError');
+      });
+
+      it('a write that relied on the transaction does not go on without it', async () => {
+        const outcome = runAfterEnd(
+          async (runner) => {
+            await runner.manager.insert('Entry', { label: 'late' });
+          },
+          (runner) => runner.isTransactionActive,
+        );
+
+        await expectTransactionalError(outcome, 'TransactionAlreadyFinishedError');
+        expect(await ledger.committedLabels()).toEqual(['outer']);
+      });
+
+      it.runIf(databaseHas('connectionPool'))(
+        'works from inside a nested part of a newer transaction',
+        async () => {
+          await runAfterEnd(async (runner) => {
+            const newer = runInTransaction(() =>
+              ledger.dataSource.transaction(async () => {
+                await runner.manager.insert('Entry', { label: 'late' });
+                throw new Abort();
+              }),
+            );
+            await expect(newer).rejects.toBeInstanceOf(Abort);
+          });
+
+          expect(await ledger.committedLabels()).toEqual(['late', 'outer']);
+        },
+      );
+
+      it('a subscriber that writes with it during the commit is rejected instead of waiting forever', async () => {
+        let writeDuringCommit: Promise<unknown> | undefined;
+        let runner: QueryRunner | undefined;
+        const subscriber: EntitySubscriberInterface = {
+          beforeTransactionCommit: () => {
+            writeDuringCommit = runner?.manager.insert('Entry', { label: 'late' });
+
+            return writeDuringCommit;
+          },
+        };
+
+        await withSubscriber(ledger, subscriber, async () => {
+          const outcome = runInTransaction(async () => {
+            runner = ledger.dataSource.createQueryRunner();
+            await ledger.write('outer');
+          });
+
+          await expectTransactionalError(outcome, 'TransactionAlreadyFinishedError');
+        });
+      });
+
+      it.runIf(databaseHas('queryStreams'))(
+        'a stream reader that writes with it after the call returned does not block the call',
+        async () => {
+          await ledger.write('row');
+          let write: Promise<unknown> = Promise.resolve();
+
+          await runInTransaction(async () => {
+            const runner = ledger.dataSource.createQueryRunner();
+            const stream = await runner.stream('SELECT label FROM ledger');
+            const sink = new Writable({
+              objectMode: true,
+              write: (_row, _encoding, done) => {
+                write = nextMacrotask().then(() =>
+                  runner.manager.insert('Entry', { label: 'late' }),
+                );
+                write.then(
+                  () => done(),
+                  () => done(),
+                );
+              },
+            });
+            stream.pipe(sink);
+          });
+
+          await Promise.allSettled([write]);
+          await ledger.write('next');
+          expect(await ledger.isCommitted('next')).toBe(true);
+        },
+      );
+
+      it.runIf(databaseHas('connectionPool'))(
+        'a save that nobody waited for keeps what its subscriber writes',
+        async () => {
+          const subscriber: EntitySubscriberInterface = {
+            afterInsert: ({ entity, queryRunner }) => {
+              if (entity?.label === 'unawaited') {
+                return queryRunner.query("INSERT INTO ledger (label) VALUES ('audit')");
+              }
+            },
+          };
+          let save: Promise<unknown> | undefined;
+
+          await withSubscriber(ledger, subscriber, async () => {
+            await runInTransaction(async () => {
+              await ledger.write('outer');
+              save = ledger.repository.save({ label: 'unawaited' });
+            });
+            await save;
+          });
+
+          expect(await ledger.committedLabels()).toEqual(['audit', 'outer', 'unawaited']);
+        },
+      );
+
+      it.runIf(databaseHas('connectionPool'))(
+        'keeps the data of a save for its subscribers',
+        async () => {
+          const seen: [string, unknown][] = [];
+          const subscriber: EntitySubscriberInterface = {
+            afterUpdate: ({ entity, queryRunner }) => {
+              seen.push([entity?.label, queryRunner.data]);
+            },
+          };
+          let listener: Promise<unknown> | undefined;
+
+          await withSubscriber(ledger, subscriber, async () => {
+            await runInTransaction(async () => {
+              const entry = await ledger.repository.save({ label: 'outer' });
+              const other = await ledger.repository.save({ label: 'other' });
+              listener = Promise.all([
+                ledger.repository.save({ id: entry.id, label: 'changed' }, { data: { userId: 7 } }),
+                ledger.repository.save({ id: other.id, label: 'other changed' }),
+              ]);
+            });
+            await listener;
+          });
+
+          expect(Object.fromEntries(seen)).toEqual({ changed: { userId: 7 }, 'other changed': {} });
+        },
+      );
+
+      it.runIf(!databaseHas('connectionPool'))(
+        'a late transaction is rejected, and leaves a call on the only connection alone',
+        async () => {
+          await runAfterEnd((runner) =>
+            runInTransaction(async () => {
+              await ledger.write('newer');
+              const refused = runner.manager.transaction(() => Promise.resolve());
+              await expectTransactionalError(refused, 'TransactionAlreadyFinishedError');
+              await runner.release();
+              await ledger.write('still inside');
+            }),
+          );
+
+          expect(await ledger.committedLabels()).toEqual(['newer', 'outer', 'still inside']);
+        },
+      );
+
+      it.runIf(databaseHas('connectionPool'))(
+        'two saves at the end of a call that rolls back never save a part of each other',
+        async () => {
+          await ledger.write('one');
+          await ledger.write('two');
+          const [one, two] = await ledger.repository.find({ order: { id: 'ASC' } });
+          const saves: Promise<unknown>[] = [];
+
+          const outcome = runInTransaction(async () => {
+            await ledger.write('outer');
+            saves.push(
+              ledger.repository.save([{ label: 'A1' }, { id: two?.id, label: 'A2' }]),
+              ledger.repository.save({ id: one?.id, label: 'B' }),
+            );
+            for (const save of saves) save.catch(() => undefined);
+            await ledger.repository.count();
+            throw new Abort();
+          });
+
+          await expect(outcome).rejects.toBeInstanceOf(Abort);
+          await Promise.allSettled(saves);
+
+          const labels = await ledger.committedLabels();
+          expect(labels.includes('A2')).toBe(labels.includes('A1'));
+        },
+      );
+
+      it('the rest of an unawaited dataSource.transaction() is rejected', async () => {
+        const firstHalfDone = createLatch();
+        const finished = createLatch();
+        let late: Promise<unknown> = Promise.resolve();
+
+        const outcome = runInTransaction(async () => {
+          late = ledger.dataSource.transaction(async (manager) => {
+            await manager.insert('Entry', { label: 'first half' });
+            firstHalfDone.open();
+            await finished.opened;
+            await manager.insert('Entry', { label: 'second half' });
+          });
+          late.catch(() => undefined);
+          await firstHalfDone.opened;
+        });
+
+        await expectTransactionalError(outcome, 'UnfinishedSavepointError');
+        finished.open();
+        await expect(late).rejects.toThrow();
+        expect(await ledger.committedLabels()).toEqual([]);
+      });
+
+      it.runIf(databaseHas('connectionPool'))('two late saves share a transaction', async () => {
+        await runAfterEnd((runner) =>
+          Promise.all(['late 1', 'late 2'].map((label) => runner.manager.save('Entry', { label }))),
+        );
+
+        expect(await ledger.committedLabels()).toEqual(['late 1', 'late 2', 'outer']);
+      });
+
+      it('looks released after the end until it is used, so a lazy relation takes its own', async () => {
+        await runAfterEnd(async (runner) => {
+          expect(runner.isReleased).toBe(true);
+          await runner.query('SELECT 1');
+          expect(runner.isReleased).toBe(false);
+        });
+      });
+
+      it.runIf(databaseHas('connectionPool'))(
+        'keeps what the app added to the data of its query runner',
+        async () => {
+          const seen: unknown[] = [];
+          const subscriber: EntitySubscriberInterface = {
+            afterInsert: ({ entity, queryRunner }) => {
+              if (entity?.label === 'late') seen.push(queryRunner.data);
+            },
+          };
+
+          await withSubscriber(ledger, subscriber, async () => {
+            await runAfterEnd(
+              (runner) => runner.manager.insert('Entry', { label: 'late' }),
+              (runner) => {
+                runner.data.userId = 7;
+              },
+            );
+          });
+
+          expect(seen).toEqual([{ userId: 7 }]);
+        },
+      );
+
+      it('is rejected with allowLateWork switched off', async () => {
+        switchOff('allowLateWork');
+
+        const outcome = runAfterEnd((runner) => runner.manager.insert('Entry', { label: 'late' }));
+
+        await expectTransactionalError(outcome, 'TransactionAlreadyFinishedError');
+        expect(await ledger.committedLabels()).toEqual(['outer']);
+      });
+    });
 
     it('runs dataSource.transaction() in its own transaction', async () => {
       const finished = createLatch();
