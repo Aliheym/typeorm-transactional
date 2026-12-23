@@ -1,27 +1,78 @@
 ---
-description: Move an app from typeorm-transactional 0.x to 1.0 in three steps, and keep it working after each one.
+description: Move an app from typeorm-transactional 0.x to 1.0. Get ready on 0.6, change the names, and check what behaves differently.
 ---
 
 # Moving from 0.x to 1.0
 
-1.0 has a new API, and a few things behave differently. You don't have to change everything at once, though. In this chapter we'll move an app over in three small steps, and it keeps working after each of them.
+1.0 has a new API, and a few things behave differently. In this chapter we'll move an app over in three steps:
 
-1. Change the import. Your code stays the same.
-2. Turn off the old behaviour, one switch at a time.
-3. Move to the new API.
+1. Get ready on 0.6, which warns you about most of the changes.
+2. Install 1.0, and change the names.
+3. Check what behaves differently.
 
-You can ship after any step, and take the next one when you have time.
+You can ship the first step on its own. The other two go together.
 
 ::: tip In no hurry?
 0.x gets critical and security fixes for 12 months after 1.0 is stable.
 :::
 
-## Before you start
+You need Node.js 22.13 or later, and TypeORM 0.3.10 or later.
 
-- Update to the latest 0.6 first. It warns you about code that will behave differently.
-- You need Node.js 22.13 or later, and TypeORM 0.3.10 or later.
+## Step 1: Get ready on 0.6
 
-## Step 1: Change the import
+Update to the latest 0.6 first. Your code keeps working as it is. Run your app and your tests, and look for these warnings in the output:
+
+| Warning | What to do |
+| --- | --- |
+| `DEP001` | `cls-hooked` is gone in 1.0. Pass `storageDriver: StorageDriver.ASYNC_LOCAL_STORAGE` |
+| `DEP002` | `NESTED` becomes a savepoint, and goes away with the outer transaction. If that work must stay, write `REQUIRES_NEW` |
+| `DEP003` | You catch an error, and the transaction commits anyway. See [below](#when-you-catch-an-error) |
+| `DEP004` | You use hooks. In 1.0 your call [waits for them](#when-a-hook-is-slow). Nothing to change yet |
+| `WARN001` | A query failed on Postgres, and you caught the error. Your call looks fine, but nothing is saved, even today. Let the error through, or run that query in a `REQUIRES_NEW` call |
+
+The full codes start with `TYPEORM_TRANSACTIONAL_`.
+
+Each `DEP` warning appears only once, even if ten places cause it. So search your code for `NESTED` yourself. To see where a warning comes from, start Node.js with `--trace-deprecation`. Fix that place, and run again until the warning is gone. Only `DEP004` stays, for as long as you use hooks.
+
+### When you catch an error
+
+Say an inner call fails, and you catch the error to go on without it. 0.x saves everything, even the half-finished work of the inner call. 1.0 rolls it all back, and tells you.
+
+What should happen to the inner work?
+
+- **It stands on its own**, like a log entry. Use `REQUIRES_NEW`. It gets its own transaction, so it can't see what the outer one hasn't committed yet.
+- **It belongs to the outer work**, like a gift that points to a new order. Leave it for now, and use `nested` in step 2. It undoes only the inner work when that fails. [Errors and rollback](./errors-and-rollback.md#catching-an-error-inside) shows it with an example.
+
+::: warning On SQLite, use `nested`
+1.0 rejects `requiresNew` and `notSupported` inside a transaction there, because there is only [one connection](./databases.md#sqlite). So leave `NESTED` as it is, and don't switch to `REQUIRES_NEW`.
+:::
+
+### When an event listener queries the database
+
+0.6 doesn't warn you about this one. Do you emit events inside a transaction? `emit` doesn't wait for its listeners:
+
+```ts
+@Transactional()
+async placeOrder(item: string) {
+  const order = await this.orders.save({ item });
+  this.eventEmitter.emit('order.placed', order.id);
+}
+```
+
+The transaction can end while a listener is still working. In 1.0, its next query is rejected then. `placeOrder` still succeeds. The error only shows up in your log, or it stops the process if nothing handles it. Your tests may not notice, so search the project for `emit(`.
+
+Emit the event once the order is saved for good:
+
+```ts
+this.eventEmitter.emit('order.placed', order.id); // [!code --]
+runOnTransactionCommit(() => { // [!code ++]
+  this.eventEmitter.emit('order.placed', order.id); // [!code ++]
+}); // [!code ++]
+```
+
+Now the listener always finds the order, and nobody hears about an order that was rolled back. The same goes for any other work you start inside a transaction and don't wait for: add an `await`, or move it into a hook.
+
+## Step 2: Change the names
 
 Install 1.0:
 
@@ -29,124 +80,45 @@ Install 1.0:
 npm install typeorm-transactional@next
 ```
 
-Then add `/compat` to every import of the library:
+Here is our shop, written for 0.x:
 
 ```ts
-import { Transactional } from 'typeorm-transactional'; // [!code --]
-import { Transactional } from 'typeorm-transactional/compat'; // [!code ++]
+initializeTransactionalContext();
+addTransactionalDataSource(dataSource);
+
+export async function placeOrder(item: string) {
+  await runInTransaction(async () => {
+    await logAttempt(item);
+    await orders.save({ item });
+    runOnTransactionCommit(() =>
+      sendEmail(`Your ${item} is on its way!`),
+    );
+  });
+}
+
+async function logAttempt(item: string) {
+  await runInTransaction(() => attempts.save({ item }), {
+    propagation: Propagation.REQUIRES_NEW,
+  });
+}
 ```
 
-That's the whole step. `/compat` has the functions you know from 0.x, but runs them on the new core. Here is our shop, still written for 0.x:
-
-::: code-group
-<<< @/examples/migration/compat.ts#example{1,2 ts} [orders.ts]
-:::
-
-Then search the whole project for `typeorm-transactional`, including tests and shared test helpers. The name also hides in `require()`, `import()`, `jest.mock()` and `jest.requireActual()`. Change it there too: if one file stays on the old path, you get two different APIs in one app.
-
-Do you import from inside the package, such as `typeorm-transactional/dist/...`? That no longer works. Everything `/compat` has comes from `typeorm-transactional/compat`.
-
-### What changes right away
-
-`/compat` keeps most of the old behaviour, but not all of it. Please check these before you ship:
-
-**`NESTED` is really nested now.** In 0.x it did the same as `REQUIRES_NEW`: a separate transaction that stayed even when the outer one failed. Now it's a savepoint, and goes away with the outer transaction. If you relied on the old way, write `REQUIRES_NEW`.
-
-**More queries join the transaction.** In 0.x, some of them slipped out of it without a word. These join now:
-
-- an `EntityManager` you injected or saved earlier
-- your own `dataSource.createQueryRunner()`
-- `dataSource.transaction()`, which becomes a savepoint
-- lazy relations of an entity you loaded before the transaction
-
-That's usually what you wanted all along. If a query must stay outside, put it in a `REQUIRES_NEW` or `NOT_SUPPORTED` call.
-
-**Every `dataSource.transaction()` inside a call needs an `await`.** In 0.x it was a separate transaction, so nobody noticed when you didn't wait for it. Now it's a part of your call, and the call fails if it returns first. Add the `await`, or give that work a transaction of its own:
-
-```ts
-void dataSource.transaction((manager) => saveHistory(manager)); // [!code --]
-void runInTransaction(() => saveHistory(dataSource.manager), { // [!code ++]
-  propagation: Propagation.REQUIRES_NEW, // [!code ++]
-}); // [!code ++]
-```
-
-**The library no longer calls `dataSource.transaction()`.** 0.x started its transactions with it. If you wrapped that method, to log or to queue transactions, your wrapper doesn't see `@Transactional()` calls anymore. The same goes for tests that spy on it.
-
-**`cls-hooked` is gone.** The library always uses `AsyncLocalStorage`, and `storageDriver` does nothing.
-
-**On SQLite**, `REQUIRES_NEW` and `NOT_SUPPORTED` are rejected inside a transaction, because there is only [one connection](./databases.md#sqlite).
-
-::: warning Your own queue for SQLite
-Some apps put `dataSource.transaction()` in a queue, so that transactions don't mix on SQLite. Remove that queue in this step. The library has its own now, and two queues can end up waiting for each other forever.
-:::
-
-**On MySQL**, a deadlock that you catch no longer looks like success. The call rejects, because MySQL has already rolled everything back.
-
-**A DataSource that isn't registered** gives you a rejected promise. 0.x threw the error right away.
-
-## Step 2: Turn off the old behaviour
-
-Five more things are different in 1.0. For these, `/compat` keeps the old way, and warns you once when your code depends on it:
-
-```
-DeprecationWarning: typeorm-transactional/compat: a call that joined a
-transaction failed, its error was caught, and the outer call went on
-to commit. ...
-```
-
-Each one has a switch. Turn off one, run your tests, fix what breaks, and go on to the next:
-
-::: code-group
-<<< @/examples/migration/switches.ts#example{2 ts} [main.ts]
-:::
-
-| Switch | Warning | 0.x | 1.0 |
-| --- | --- | --- | --- |
-| `commitAfterCaughtFailure` | `DEP003`, `WARN001` | You catch an error from an inner call, and the rest is committed | Everything rolls back, and the outer call rejects |
-| `backgroundHooks` | `DEP004` | Hooks run after your call has returned | Your call waits for its hooks |
-| `ignoreIsolationMismatch` | `DEP005` | A stricter level on an inner call is ignored | The inner call rejects |
-| `allowLateWork` | `DEP006` | A query you didn't wait for runs outside the transaction | It's rejected |
-| `assumeDefaultDataSource` | `DEP007` | Without a name, the transaction is on `default` | It's on the database you query first |
-
-The full warning codes start with `TYPEORM_TRANSACTIONAL_`.
-
-Let's look at the two that you're most likely to meet.
-
-### When you catch an error
-
-Say an inner call fails, and you catch the error to go on without it. 0.x saved everything, even the half-finished work of the inner call. 1.0 rolls it all back, and tells you.
-
-In most cases, `NESTED` is what you want: only the inner work is undone, and the rest is saved. [Errors and rollback](./errors-and-rollback.md#catching-an-error-inside) shows this with an example.
-
-If you really need the old result, there's an option for it in the new API. Put `noRollbackFor: () => true` on the *inner* call. But be careful: when that function is called on its own, it also commits after an error.
-
-### When a hook is slow
-
-In 0.x, nobody waited for your hooks. Now your call returns when they're done, so a slow hook makes a slow call. If you don't want to wait, you'll be able to say so in step 3: `afterCommit(hook, { background: true })`.
-
-There's a good side to it. An error in a hook used to crash the process if nobody caught it. Now it goes to [`onHookError`](./hooks.md#when-a-hook-fails).
-
-## Step 3: Move to the new API
-
-When all five switches are off, your app already behaves like 1.0. What's left is new names. Here's our shop again:
+And here it is on 1.0:
 
 ::: code-group
 <<< @/examples/migration/after.ts#example{1,7,13 ts} [orders.ts]
 :::
 
-You can do this file by file. Old and new calls work together, and join each other's transactions.
-
-::: warning Remove `initializeTransactionalContext` last
-Your five switches live in that call. If you remove it while some files still use `/compat`, those files quietly go back to the old behaviour. Keep it until none are left.
-:::
+These names changed:
 
 | 0.x | 1.0 |
 | --- | --- |
-| `initializeTransactionalContext()` | not needed, but remove it last |
+| `initializeTransactionalContext()` | not needed, remove it |
 | `addTransactionalDataSource(dataSource)` | `enableTransactional(dataSource)` |
 | `addTransactionalDataSource({ name, dataSource })` | `enableTransactional(dataSource, { name })` |
 | `deleteDataSourceByName(name)` | `disableTransactional(dataSource)` |
 | `getDataSourceByName(name)` | keep the DataSource in a variable of your own |
+| `getTransactionalContext()` | [`currentTransaction()`](./api.md), or an `AsyncLocalStorage` of your own for your own values |
 | `{ connectionName: 'reporting' }` | `{ dataSource: 'reporting' }` |
 | `Propagation.REQUIRES_NEW` | `'requiresNew'` or `Propagation.RequiresNew` |
 | `IsolationLevel.READ_COMMITTED` | `'readCommitted'` or `IsolationLevel.ReadCommitted` |
@@ -155,6 +127,10 @@ Your five switches live in that call. If you remove it while some files still us
 | `runOnTransactionComplete(hook)` | `afterCompletion(hook)` |
 
 `runInTransaction`, `wrapInTransaction` and `@Transactional()` keep their names.
+
+TypeScript finds most of the old names for you. Without it, be careful with `Propagation.REQUIRES_NEW` and `IsolationLevel.SERIALIZABLE`: the old constants are `undefined` now, so the call runs with the defaults, and nothing warns you. Search for `Propagation.` and `IsolationLevel.` to be sure.
+
+Then search the whole project for `typeorm-transactional`, including tests and shared test helpers. The name also hides in `require()`, `import()`, `jest.mock()` and `jest.requireActual()`. Do you import from inside the package, such as `typeorm-transactional/dist/...`? That no longer works. Everything comes from `typeorm-transactional`.
 
 `addTransactionalDataSource` gave you the DataSource back. `enableTransactional` returns nothing, so put it on a line of its own:
 
@@ -174,7 +150,7 @@ afterCompletion((result) => log(result.status)); // [!code ++]
 
 ### In NestJS
 
-There's less to set up now. When no file uses `/compat` anymore, remove the call from `main.ts`:
+There's less to set up now. Remove the call from `main.ts`:
 
 ```ts
 initializeTransactionalContext(); // [!code --]
@@ -205,8 +181,54 @@ Does your factory do more, such as creating the database or adding a plugin? The
 
 You don't need to mock the library anymore. Call `enableTransactionalTesting()` instead, as shown in [Testing](./testing.md#without-a-database).
 
+## Step 3: Check what behaves differently
+
+If you followed the warnings in step 1, the biggest changes are behind you. Please check the rest before you ship.
+
+### When a hook is slow
+
+In 0.x, nobody waited for your hooks. Now your call returns when they're done, so a slow hook makes a slow call. If you don't want to wait, say so: `afterCommit(hook, { background: true })`.
+
+There's a good side to it. An error in a hook used to crash the process if nobody caught it. Now it goes to [`onHookError`](./hooks.md#when-a-hook-fails).
+
+### More queries join the transaction
+
+In 0.x, some of them slipped out of it without a word. These join now:
+
+- an `EntityManager` you injected or saved earlier
+- your own `dataSource.createQueryRunner()`
+- `dataSource.transaction()`, which becomes a savepoint
+- lazy relations of an entity you loaded before the transaction
+
+That's usually what you wanted all along. If a query must stay outside, put it in a `requiresNew` or `notSupported` call.
+
+This also means that every `dataSource.transaction()` inside a call needs an `await`. If your call returns first, it fails. Add the `await`, or give that work a transaction of its own:
+
+```ts
+void dataSource.transaction((manager) => saveHistory(manager)); // [!code --]
+void runInTransaction(() => saveHistory(dataSource.manager), { // [!code ++]
+  propagation: 'requiresNew', // [!code ++]
+}); // [!code ++]
+```
+
+### Smaller changes
+
+**Isolation levels are checked.** 0.x ignored a stricter level on an inner call. Now that call rejects. Set the level where the transaction starts, or use `requiresNew`. See [Isolation](./isolation.md).
+
+**With several databases**, a call without a name used `default`. Now it uses the database you query first, and rejects if you query a second one. Pass `dataSource` to choose one yourself. See [Multiple databases](./multiple-databases.md).
+
+**The library no longer calls `dataSource.transaction()`.** 0.x started its transactions with it. If you wrapped that method, to log or to queue transactions, your wrapper doesn't see `@Transactional()` calls anymore. The same goes for tests that spy on it.
+
+::: warning Your own queue for SQLite
+Some apps put `dataSource.transaction()` in a queue, so that transactions don't mix on SQLite. Remove that queue. The library has its own now, and two queues can end up waiting for each other forever.
+:::
+
+**On MySQL**, a deadlock that you catch no longer looks like success. The call rejects, because MySQL has already rolled everything back.
+
+**A DataSource that isn't registered** gives you a rejected promise. 0.x threw the error right away.
+
 ## You're done
 
-When nothing imports `typeorm-transactional/compat` anymore, the move is complete. Now you can use what 0.x didn't have: [retry](./retry.md), [`beforeCommit`](./hooks.md#all-four-hooks), [read-only transactions](./isolation.md#only-reading), and [`@Transactional()` on a whole class](./ways-to-start.md#decorating-a-whole-class).
+Now you can use what 0.x didn't have: [retry](./retry.md), [`beforeCommit`](./hooks.md#all-four-hooks), [read-only transactions](./isolation.md#only-reading), and [`@Transactional()` on a whole class](./ways-to-start.md#decorating-a-whole-class).
 
 Did something break that isn't on this page? Please [open an issue](https://github.com/Aliheym/typeorm-transactional/issues), so we can add it.

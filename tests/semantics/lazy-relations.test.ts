@@ -115,10 +115,9 @@ afterAll(async () => {
 const readsOutside = change(
   '§5',
   '0.6 loads the relation on another connection, outside the transaction; 1.0 loads it inside',
-  { compat: '1.0' },
 );
 
-const titlesSeenByOlderEntity = () => byVersion({ '0.6': ['first'], '1.0': ['first', 'second'] });
+const titlesSeenByOlderEntity = byVersion({ '0.6': ['first'], '1.0': ['first', 'second'] });
 
 describe('lazy relations', () => {
   scenario(
@@ -131,7 +130,7 @@ describe('lazy relations', () => {
       await expectToAbort(async () => {
         await writeBook('second');
 
-        expect(await titlesBy(author)).toEqual(titlesSeenByOlderEntity());
+        expect(await titlesBy(author)).toEqual(titlesSeenByOlderEntity);
       });
     },
   );
@@ -202,7 +201,7 @@ describe('lazy relations', () => {
       await expectToAbort(async () => {
         await writeBook('second');
 
-        expect(await titlesBy(author)).toEqual(titlesSeenByOlderEntity());
+        expect(await titlesBy(author)).toEqual(titlesSeenByOlderEntity);
       });
     },
   );

@@ -142,4 +142,3 @@ The names of the channels: `begin`, `commit`, `rollback`, `savepoint`, `retry` a
 | `typeorm-transactional/nest` | `TransactionalModule` for [NestJS](./nestjs.md) |
 | `typeorm-transactional/testing` | `enableTransactionalTesting` and `disableTransactionalTesting`. See [Testing](./testing.md) |
 | `typeorm-transactional/nest/testing` | `TransactionalTestingModule` and `TransactionalTestingHooks` |
-| `typeorm-transactional/compat` | The API of 0.x, for apps that are [moving to 1.0](./migration.md) |

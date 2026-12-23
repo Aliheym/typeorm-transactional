@@ -19,8 +19,6 @@ export const leaveTestingMode = () => {
 
 export const isTestingMode = () => testingMode !== undefined;
 
-export const holdsHooksForFlush = () => testingMode?.holdsHooks ?? false;
-
 export const holdForFlush = (runAfterHooks: RunAfterHooks) => {
   if (!testingMode?.holdsHooks) return false;
 

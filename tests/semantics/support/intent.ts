@@ -1,29 +1,20 @@
 import { it } from 'vitest';
 
 import { type DatabaseTrait, database, databaseHas } from './database';
-import { expectVersion, subject, type Version } from './subject';
+import { subject } from './subject';
 
 type Intent =
   | { kind: 'same' }
-  | { kind: 'change'; section: string; outcome: string; compat: Version }
+  | { kind: 'change'; section: string; outcome: string }
   | { kind: 'added'; section: string }
   | { kind: 'open'; question: string };
 
 export const same: Intent = { kind: 'same' };
 
-interface ChangeOptions {
-  compat?: Version;
-}
-
-export const change = (
-  section: string,
-  outcome: string,
-  { compat = '0.6' }: ChangeOptions = {},
-): Intent => ({
+export const change = (section: string, outcome: string): Intent => ({
   kind: 'change',
   section,
   outcome,
-  compat,
 });
 
 export const added = (section: string): Intent => ({ kind: 'added', section });
@@ -35,7 +26,7 @@ const describeIntent = (intent: Intent) => {
     case 'same':
       return '1.0: same';
     case 'change':
-      return `1.0: change ${intent.section}: ${intent.outcome} | compat: as ${intent.compat}`;
+      return `1.0: change ${intent.section}: ${intent.outcome}`;
     case 'added':
       return `1.0: added ${intent.section}`;
     case 'open':
@@ -45,12 +36,6 @@ const describeIntent = (intent: Intent) => {
 
 const appliesToSubject = (intent: Intent) =>
   subject.name === '1.0' ? intent.kind !== 'open' : intent.kind !== 'added';
-
-const expectedVersionFor = (intent: Intent): Version => {
-  if (subject.name !== 'compat') return subject.name;
-
-  return intent.kind === 'change' ? intent.compat : '0.6';
-};
 
 const isListed = (id: string, cases: ReadonlySet<string> | undefined) => {
   if (!cases) return false;
@@ -93,13 +78,5 @@ export const scenario = (
 ) => {
   const name = `[${id}] ${title} | ${describeIntent(intent)}${describeDatabaseCondition(options)}`;
 
-  testFor(
-    id,
-    intent,
-    options,
-  )(name, async () => {
-    expectVersion(expectedVersionFor(intent));
-
-    await body();
-  });
+  testFor(id, intent, options)(name, body);
 };

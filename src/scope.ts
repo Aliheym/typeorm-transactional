@@ -37,7 +37,7 @@ export interface SuspendedScope extends ScopeBase {
 
 export type Scope = TransactionScope | JoinedScope | NestedScope | SuspendedScope;
 
-export interface TransactionLookup {
+interface TransactionLookup {
   transaction?: Transaction;
   claimedElsewhere?: DataSource;
 }

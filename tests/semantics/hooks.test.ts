@@ -589,7 +589,6 @@ describe('hooks across propagation', () => {
     change(
       '§6/§7',
       '0.6 runs its commit hook (committed on its own); 1.0 rolls the savepoint back with the outer and runs its rollback hook',
-      { compat: '1.0' },
     ),
     async () => {
       const { events, registerAll } = createRecorder();
