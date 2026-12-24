@@ -199,9 +199,7 @@ describe('an inner call succeeds and the outer call then fails', () => {
   scenario(
     'O10',
     'NESTED inner writes when the outer then fails',
-    change('§6', '0.6 keeps them committed; 1.0 rolls them back with the outer (savepoint)', {
-      compat: '1.0',
-    }),
+    change('§6', '0.6 keeps them committed; 1.0 rolls them back with the outer (savepoint)'),
     async () => {
       await outerThatFailsAfter(() => succeedingInner('nested', 'inner'));
 
@@ -250,9 +248,7 @@ describe('an inner call touches a row the outer transaction has locked', () => {
   scenario(
     'O12',
     'NESTED updates a row the outer has locked',
-    change('§6', '0.6 deadlocks with the outer; 1.0 succeeds (savepoint on the same connection)', {
-      compat: '1.0',
-    }),
+    change('§6', '0.6 deadlocks with the outer; 1.0 succeeds (savepoint on the same connection)'),
     async () => {
       await outerHoldingTheSharedRowLock(() =>
         forVersion({

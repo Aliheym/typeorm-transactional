@@ -16,6 +16,5 @@ TEST_LIBRARY=source measure nest --project nest
 for database in postgres mysql better-sqlite3; do
   TEST_SUBJECT=1.0 TEST_DATABASE="$database" measure "$database" --project semantics
 done
-TEST_SUBJECT=compat measure compat --project semantics
 
 pnpm vitest run --merge-reports="$reports" --coverage --reporter=dot

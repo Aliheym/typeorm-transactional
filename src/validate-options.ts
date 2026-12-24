@@ -21,7 +21,7 @@ const fixFor = (value: string, constants: Record<string, string>, constantsName:
   const renamed = constants[constantName];
   if (!renamed) return `Use one of ${quotedList(Object.values(constants))}.`;
 
-  return `Since 1.0 it is spelled '${renamed}' (${constantsName}.${constantName}); 0.x spellings are accepted only by typeorm-transactional/compat.`;
+  return `Since 1.0 it is spelled '${renamed}' (${constantsName}.${constantName}).`;
 };
 
 const assertOneOf = (

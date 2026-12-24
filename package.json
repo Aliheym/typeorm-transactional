@@ -7,9 +7,6 @@
   "types": "./dist/index.d.ts",
   "typesVersions": {
     "*": {
-      "compat": [
-        "./dist/compat/index.d.ts"
-      ],
       "testing": [
         "./dist/testing/index.d.ts"
       ],
@@ -25,10 +22,6 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
-    },
-    "./compat": {
-      "types": "./dist/compat/index.d.ts",
-      "default": "./dist/compat/index.js"
     },
     "./testing": {
       "types": "./dist/testing/index.d.ts",

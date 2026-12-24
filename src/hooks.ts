@@ -33,7 +33,7 @@ export const beforeCommit = (hook: () => unknown): void => {
   hooksOfCurrentScope().addBeforeCommit(hook);
 };
 
-export const errorOf = (completion: Completion) => {
+const errorOf = (completion: Completion) => {
   if (completion.status === 'rolledBack') return completion.error;
 
   return undefined;

@@ -228,7 +228,6 @@ describe('propagation inside an outer REQUIRED transaction', () => {
     change(
       '§6',
       '0.6 commits the inner on its own; 1.0 uses a savepoint, so the inner rolls back with the outer',
-      { compat: '1.0' },
     ),
     async () => {
       await insideOuterThatAborts(async () => {
@@ -257,9 +256,7 @@ describe('propagation inside an outer REQUIRED transaction', () => {
   scenario(
     'P22',
     "NESTED reading the outer transaction's uncommitted writes",
-    change('§6', '0.6 does not see them (own connection); 1.0 does (savepoint, same connection)', {
-      compat: '1.0',
-    }),
+    change('§6', '0.6 does not see them (own connection); 1.0 does (savepoint, same connection)'),
     async () => {
       await insideOuterThatAborts(() =>
         runWith('nested', async () => {

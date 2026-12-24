@@ -14,8 +14,6 @@ import {
   liveUnitOn,
   runJoinChecks,
   type Scope,
-  savepointLayersFor,
-  type TransactionLookup,
 } from './scope';
 import type { CreateQueryRunner } from './transaction';
 import { type ManagerWork, runPlainTransactionInTurn } from './turns';
@@ -25,21 +23,8 @@ type ManagerTransaction = (
   work?: ManagerWork,
 ) => Promise<unknown>;
 
-const lookUpTransaction = (dataSource: DataSource, scope: Scope | undefined): TransactionLookup => {
-  const acceptUnclaimed = enlistsImplicitly(dataSource);
-  const lookup = findTransaction(scope, dataSource, acceptUnclaimed);
-
-  const { transaction } = lookup;
-  const lateQuery = transaction?.tolerances.lateQuery;
-  if (!lateQuery) return lookup;
-
-  const [innermostLayer] = savepointLayersFor(scope, transaction, dataSource);
-  const isLate = (innermostLayer ?? transaction).isFinished;
-  if (!isLate) return lookup;
-
-  lateQuery();
-  return {};
-};
+const lookUpTransaction = (dataSource: DataSource, scope: Scope | undefined) =>
+  findTransaction(scope, dataSource, enlistsImplicitly(dataSource));
 
 const exemptsNothing = () => false;
 

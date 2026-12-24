@@ -14,13 +14,12 @@ import {
   type RollbackUnit,
   requestRollback,
 } from './rollback-unit';
-import type { Tolerances } from './tolerances';
 
 export type Outcome = 'commit' | 'rollback';
 
 export type CreateQueryRunner = (mode?: ReplicationMode) => QueryRunner;
 
-export const withoutUnset = <T extends object>(values: T) => {
+const withoutUnset = <T extends object>(values: T) => {
   const definedEntries = Object.entries(values).filter(
     ([, value]) => value !== undefined && value !== null,
   );
@@ -47,7 +46,6 @@ export class Transaction implements RollbackUnit {
   constructor(
     options: TransactionOptions,
     private claimedBy: DataSource | undefined,
-    readonly tolerances: Tolerances = {},
   ) {
     this.ownSettings = withoutUnset(options);
   }
