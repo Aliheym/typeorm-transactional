@@ -1,8 +1,6 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": ["config:recommended", "helpers:pinGitHubActionDigests"],
-  "baseBranchPatterns": ["$default", "next"],
-  "useBaseBranchConfig": "merge",
   "schedule": ["* 0-5 1 * *"],
   "minimumReleaseAge": "7 days",
   "semanticCommits": "enabled",
@@ -10,6 +8,8 @@
   "semanticCommitScope": null,
   "rangeStrategy": "bump",
   "vulnerabilityAlerts": { "enabled": true },
+  "osvVulnerabilityAlerts": true,
+  "lockFileMaintenance": { "enabled": false },
   "packageRules": [
     {
       "description": "Peer ranges are compatibility promises, changed on purpose",
@@ -23,13 +23,11 @@
     },
     {
       "description": "0.6.x keeps the versions it was tested with; vulnerability alerts still open PRs",
-      "matchBaseBranches": ["main"],
       "matchPackageNames": ["typeorm", "reflect-metadata", "cls-hooked", "@types/cls-hooked", "semver"],
       "enabled": false
     },
     {
       "description": "Major tooling upgrades are deliberate on the 0.6.x line",
-      "matchBaseBranches": ["main"],
       "matchManagers": ["npm"],
       "matchUpdateTypes": ["major"],
       "enabled": false

@@ -2,7 +2,7 @@ name: main
 
 on:
   push:
-    branches: [main]
+    branches: ['0.6.x']
   pull_request:
   release:
     types: [published]

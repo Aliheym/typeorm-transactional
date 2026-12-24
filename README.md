@@ -1,6 +1,8 @@
 # Typeorm Transactional
 [![npm version](http://img.shields.io/npm/v/typeorm-transactional.svg?style=flat)](https://npmjs.org/package/typeorm-transactional "View this project on npm")
 
+> This is the README for 0.6, the current stable version. 1.0 is available as a release candidate: `npm install typeorm-transactional@next`. See [the 1.0 docs](https://aliheym.github.io/typeorm-transactional/) and [how to move from 0.x](https://aliheym.github.io/typeorm-transactional/migration).
+
 A `Transactional` Method Decorator for [typeorm](http://typeorm.io/) that uses [ALS](https://nodejs.org/api/async_context.html#class-asynclocalstorage) or [cls-hooked](https://www.npmjs.com/package/cls-hooked) to handle and propagate transactions between different repositories and service methods.
 
 This project started as a fork of [typeorm-transactional-cls-hooked](https://github.com/odavid/typeorm-transactional-cls-hooked) by Ohad David, reworked for the `DataSource` API of TypeORM 0.3, and is now maintained as a standalone package. Thanks to Ohad and everyone who contributed to the original project.
