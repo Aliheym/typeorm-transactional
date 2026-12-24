@@ -1,6 +1,6 @@
 {
   "name": "typeorm-transactional",
-  "version": "0.6.0",
+  "version": "1.0.0-rc.1",
   "description": "Transactions for your existing TypeORM code, with no transaction object to pass around",
   "type": "commonjs",
   "main": "./dist/index.js",
