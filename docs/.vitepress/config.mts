@@ -2,6 +2,7 @@ import { defineConfig } from 'vitepress';
 import llmstxt from 'vitepress-plugin-llms';
 
 import { linkPreviewTags, siteUrl } from './link-preview';
+import { visitorStatsScript } from './visitor-stats';
 
 const repository = 'https://github.com/Aliheym/typeorm-transactional';
 
@@ -13,7 +14,7 @@ export default defineConfig({
   cleanUrls: true,
   head: [['link', { rel: 'icon', type: 'image/svg+xml', href: `${siteUrl}favicon.svg` }]],
   sitemap: { hostname: siteUrl },
-  transformHead: linkPreviewTags,
+  transformHead: (context) => [...linkPreviewTags(context), visitorStatsScript],
   vite: {
     plugins: [
       llmstxt({
