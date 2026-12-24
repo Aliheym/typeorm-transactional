@@ -8,3 +8,10 @@ allowBuilds:
   sqlite3: true
 minimumReleaseAgeExclude:
   - typeorm-transactional@0.6.1
+overrides:
+  'vitepress>vite': ^6.4.6
+  '@vitejs/plugin-vue>vite': ^6.4.6
+  # Without these two, pnpm also moves vitest to the docs' vite 6, which breaks the test apps.
+  'vitest>vite': ^8.4.4
+  '@vitest/mocker>vite': ^8.4.4
+  '@graphql-tools/utils@<12.0.2': ^12.1.0
