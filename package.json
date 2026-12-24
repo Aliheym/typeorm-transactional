@@ -1,79 +1,131 @@
 {
   "name": "typeorm-transactional",
-  "version": "0.6.1",
-  "description": "A Transactional Method Decorator for typeorm that uses cls-hooked to handle and propagate transactions between different repositories and service methods. Inpired by Spring Trasnactional Annotation and Sequelize CLS",
-  "main": "dist/index.js",
-  "types": "dist/index.d.ts",
+  "version": "0.6.0",
+  "description": "Transactions for your existing TypeORM code, with no transaction object to pass around",
+  "type": "commonjs",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "typesVersions": {
+    "*": {
+      "testing": [
+        "./dist/testing/index.d.ts"
+      ],
+      "nest": [
+        "./dist/nest/index.d.ts"
+      ],
+      "nest/testing": [
+        "./dist/nest/testing/index.d.ts"
+      ]
+    }
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./testing": {
+      "types": "./dist/testing/index.d.ts",
+      "default": "./dist/testing/index.js"
+    },
+    "./nest": {
+      "types": "./dist/nest/index.d.ts",
+      "default": "./dist/nest/index.js"
+    },
+    "./nest/testing": {
+      "types": "./dist/nest/testing/index.d.ts",
+      "default": "./dist/nest/testing/index.js"
+    },
+    "./package.json": "./package.json"
+  },
   "files": [
     "dist",
+    "src",
     "CHANGELOG.md"
   ],
+  "sideEffects": false,
   "repository": {
     "type": "git",
-    "url": "https://github.com/Aliheym/typeorm-transactional"
+    "url": "git+https://github.com/Aliheym/typeorm-transactional.git"
   },
   "author": {
-    "name": "Ohad David",
-    "email": "ohad.david@gmail.com"
+    "name": "Aliheym",
+    "email": "aliheym.dev@gmail.com",
+    "url": "https://github.com/Aliheym"
   },
-  "readmeFilename": "README.md",
+  "contributors": [
+    {
+      "name": "Ohad David",
+      "email": "ohad.david@gmail.com"
+    }
+  ],
   "keywords": [
     "typescript",
-    "typescript-orm",
     "typeorm",
     "orm",
-    "cls-hooked",
     "transaction",
+    "transactional",
+    "propagation",
     "isolation",
-    "decorator"
+    "decorator",
+    "async-local-storage"
   ],
   "license": "MIT",
+  "packageManager": "pnpm@12.30.1",
+  "engines": {
+    "node": ">=22.13"
+  },
   "scripts": {
-    "clean": "rm -rf ./dist",
-    "check:format": "prettier --check \"src/**/*.ts\"",
-    "check:lint": "eslint --cache \"src/**/*.ts\"",
-    "check": "npm run check:lint && npm run check:format",
-    "fix:format": "prettier --write \"src/**/*.ts\"",
-    "fix:lint": "npm run check:lint --fix",
-    "fix": "npm run fix:lint && npm run fix:format",
-    "build": "npm run clean && tsc -p tsconfig.json",
-    "setup-test-db": "npm run teardown-test-db; docker compose -f tests/docker-compose.yaml up -d --wait",
+    "build": "rm -rf dist && tsc -p tsconfig.build.json",
+    "check": "biome ci . && tsc -p tsconfig.json && tsc -p tests/semantics/tsconfig.json && tsc -p docs/tsconfig.json",
+    "check:package": "publint --strict && attw --pack .",
+    "api:report": "pnpm build && node scripts/api-report.mjs",
+    "fix": "biome check --write .",
+    "docs:dev": "vitepress dev docs",
+    "docs:build": "vitepress build docs",
+    "test": "vitest run --project unit",
+    "setup-test-db": "pnpm teardown-test-db; docker compose -f tests/docker-compose.yaml up -d --wait",
     "teardown-test-db": "docker compose -f tests/docker-compose.yaml down --remove-orphans -v",
-    "test": "npm run setup-test-db && jest"
-  },
-  "dependencies": {
-    "@types/cls-hooked": "^4.3.3",
-    "cls-hooked": "^4.2.2",
-    "semver": "^7.5.1"
-  },
-  "devDependencies": {
-    "@eslint/js": "^9.39.5",
-    "@nestjs/common": "^11.2.14",
-    "@nestjs/core": "^11.2.14",
-    "@nestjs/testing": "^11.2.14",
-    "@nestjs/typeorm": "^11.0.3",
-    "@types/jest": "^30.0.0",
-    "@types/node": "^18.19.130",
-    "@types/semver": "^7.5.0",
-    "eslint": "^9.39.5",
-    "eslint-config-prettier": "^10.2.0",
-    "eslint-plugin-prettier": "^5.5.7",
-    "globals": "^17.15.0",
-    "jest": "^30.5.2",
-    "pg": "^8.7.3",
-    "prettier": "^3.10.3",
-    "reflect-metadata": "^0.1.13",
-    "rxjs": "^7.5.6",
-    "ts-jest": "^29.4.15",
-    "typeorm": "^0.3.10",
-    "typescript": "~5.9.3",
-    "typescript-eslint": "^8.76.0"
+    "test:semantics": "pnpm setup-test-db && vitest run --project semantics",
+    "coverage": "pnpm setup-test-db && scripts/coverage.sh",
+    "pack:app": "pnpm build && scripts/unpack-library-into.sh",
+    "test:app": "pnpm setup-test-db && scripts/test-app.sh"
   },
   "peerDependencies": {
-    "reflect-metadata": "^0.1.12 || ^0.2.0",
+    "@nestjs/common": "^9 || ^10 || ^11 || ^12",
+    "@nestjs/typeorm": "^9 || ^10 || ^11 || ^12",
     "typeorm": "^0.3.10 || ^1"
   },
-  "engines": {
-    "node": ">=18"
+  "peerDependenciesMeta": {
+    "@nestjs/common": {
+      "optional": true
+    },
+    "@nestjs/typeorm": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@arethetypeswrong/cli": "^0.18.6",
+    "@biomejs/biome": "2.6.11",
+    "@microsoft/api-extractor": "^7.61.2",
+    "@nestjs/common": "^12.7.0",
+    "@nestjs/typeorm": "^12.0.3",
+    "@types/better-sqlite3": "^9.6.0",
+    "@types/node": "^22.20.8",
+    "@types/pg": "^8.23.1",
+    "@vitest/coverage-v8": "^5.1.2",
+    "better-sqlite3": "^13.2.0",
+    "mysql2": "^3.27.0",
+    "pg": "^8.23.1",
+    "pg-query-stream": "^4.17.1",
+    "publint": "^0.3.25",
+    "reflect-metadata": "^0.2.2",
+    "semver": "^7.8.6",
+    "sqlite3": "^6.0.1",
+    "typeorm": "0.3.31",
+    "typeorm-transactional-0.6": "npm:typeorm-transactional@0.6.1",
+    "typescript": "7.1.2",
+    "vitepress": "^1.6.4",
+    "vitepress-plugin-llms": "^1.15.0",
+    "vitest": "^5.1.2"
   }
 }

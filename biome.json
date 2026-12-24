@@ -1,0 +1,65 @@
+{
+  "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
+  "vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true },
+  "files": { "includes": ["**", "!**/*.md"] },
+  "formatter": { "useEditorconfig": true, "lineWidth": 100 },
+  "javascript": { "formatter": { "quoteStyle": "single" } },
+  "yaml": { "formatter": { "quoteStyle": "single" } },
+  "linter": {
+    "rules": {
+      "complexity": {
+        "noExcessiveCognitiveComplexity": {
+          "level": "error",
+          "options": { "maxAllowedComplexity": 15 }
+        }
+      },
+      "style": {
+        "noNestedTernary": "error",
+        "noRestrictedImports": {
+          "level": "error",
+          "options": {
+            "patterns": [
+              { "group": ["@nestjs/*"], "message": "Only src/nest may depend on NestJS." }
+            ]
+          }
+        }
+      },
+      "nursery": {
+        "noFloatingPromises": "error",
+        "noMisusedPromises": "error"
+      }
+    }
+  },
+  "overrides": [
+    {
+      "includes": [
+        "src/nest/**",
+        "integration/graphql/**",
+        "integration/nest/**",
+        "tests/types/nest.ts"
+      ],
+      "javascript": { "parser": { "unsafeParameterDecoratorsEnabled": true } },
+      "linter": {
+        "rules": {
+          "style": { "noRestrictedImports": "off" },
+          "complexity": { "noStaticOnlyClass": "off" }
+        }
+      }
+    },
+    {
+      "includes": ["docs/examples/**"],
+      "formatter": { "lineWidth": 70 },
+      "javascript": { "parser": { "unsafeParameterDecoratorsEnabled": true } },
+      "linter": {
+        "rules": {
+          "style": { "noRestrictedImports": "off", "useImportType": "off" }
+        }
+      }
+    },
+    {
+      "includes": ["docs/**/*.vue"],
+      "linter": { "rules": { "correctness": { "noUnusedVariables": "off" } } }
+    }
+  ],
+  "assist": { "actions": { "source": { "organizeImports": "on" } } }
+}

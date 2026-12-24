@@ -16,107 +16,295 @@ concurrency:
 
 jobs:
   check:
-    name: Lint and build
+    name: Lint, build and package
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24.x'
-          cache: npm
+          cache: pnpm
 
       - name: Install
-        run: npm ci
+        run: pnpm install --frozen-lockfile
 
-      - name: Lint
-        run: npm run check
+      - name: Lint, format and type-check
+        run: pnpm check
+
+      - name: Build the docs
+        run: pnpm docs:build
 
       - name: Build
-        run: npm run build
+        run: pnpm build
+
+      - name: Check that public API changes are committed to api/
+        run: |
+          node scripts/api-report.mjs
+          git add --intent-to-add api
+          git diff --exit-code HEAD -- api || {
+            echo "::error::The public API changed. If you meant it, run 'pnpm api:report' and commit api/."
+            exit 1
+          }
 
       - name: Pack
-        run: npm pack --pack-destination "$RUNNER_TEMP"
+        run: pnpm pack --pack-destination "$RUNNER_TEMP"
 
-      - name: ESM import smoke test
+      - name: Check the package exports and types
         run: |
-          mkdir "$RUNNER_TEMP/esm-app"
-          cd "$RUNNER_TEMP/esm-app"
+          pnpm publint --strict
+          pnpm attw "$RUNNER_TEMP"/typeorm-transactional-*.tgz
+
+      - name: Import the packed library from ESM and CommonJS
+        run: |
+          mkdir "$RUNNER_TEMP/consumer-app"
+          cp scripts/package-entry-smoke-test.mjs "$RUNNER_TEMP/consumer-app/"
+          cd "$RUNNER_TEMP/consumer-app"
           npm init -y
-          npm install --prefer-offline --no-audit --no-fund "$RUNNER_TEMP"/typeorm-transactional-*.tgz typeorm@^0.3 reflect-metadata
-          node "$GITHUB_WORKSPACE/scripts/esm-import-smoke-test.mjs"
+          npm install --no-audit --no-fund "$RUNNER_TEMP"/typeorm-transactional-*.tgz typeorm@^0.3
+          node package-entry-smoke-test.mjs typeorm-transactional typeorm-transactional/testing
+          npm install --no-audit --no-fund @nestjs/common@^12 @nestjs/core@^12 @nestjs/typeorm@^12 reflect-metadata rxjs
+          node package-entry-smoke-test.mjs typeorm-transactional/nest typeorm-transactional/nest/testing
+
+      - name: Compile against the published types with TypeScript 5.0 to latest
+        run: scripts/check-published-types.sh "$RUNNER_TEMP"/typeorm-transactional-*.tgz
 
       - name: Check the TypeORM peer dependency range
         run: scripts/check-typeorm-peer-range.sh "$RUNNER_TEMP"/typeorm-transactional-*.tgz
 
   tests:
-    name: Node ${{ matrix.node }} / TypeORM ${{ matrix.typeorm }} / ${{ matrix.storageDriver }}
+    name: Unit tests / Node ${{ matrix.node }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        node: ['18.x', '20.x', '22.x', '24.x']
+        node: ['22.x', '24.x', '26.x']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node }}
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Test
+        run: pnpm test
+
+  semantics:
+    name: Semantics matrix / ${{ matrix.subject }} / ${{ matrix.database }} / TypeORM ${{ matrix.typeorm }} / ${{ matrix.storageDriver }}${{ matrix.runtime == 'bun' && ' / Bun' || '' }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        subject: ['0.6', '1.0']
+        database: [postgres]
         typeorm: ['0.3.10', '^0.3', '^1']
         storageDriver: ['ASYNC_LOCAL_STORAGE', 'CLS_HOOKED']
+        runtime: [node]
         exclude:
-          # TypeORM 1.x requires Node ^20.19 || ^22.13 || >=24.11.
-          - node: '18.x'
+          - subject: '1.0'
+            storageDriver: CLS_HOOKED
+        include:
+          - subject: '1.0'
+            database: mysql
+            typeorm: '0.3.10'
+            storageDriver: ASYNC_LOCAL_STORAGE
+          - subject: '1.0'
+            database: mysql
+            typeorm: '^0.3'
+            storageDriver: ASYNC_LOCAL_STORAGE
+          - subject: '1.0'
+            database: mysql
             typeorm: '^1'
+            storageDriver: ASYNC_LOCAL_STORAGE
+          - subject: '1.0'
+            database: better-sqlite3
+            typeorm: '0.3.10'
+            storageDriver: ASYNC_LOCAL_STORAGE
+          - subject: '1.0'
+            database: better-sqlite3
+            typeorm: '^0.3'
+            storageDriver: ASYNC_LOCAL_STORAGE
+          - subject: '1.0'
+            database: better-sqlite3
+            typeorm: '^1'
+            storageDriver: ASYNC_LOCAL_STORAGE
+          # TypeORM 1.x dropped the sqlite3 driver.
+          - subject: '1.0'
+            database: sqlite
+            typeorm: '0.3.10'
+            storageDriver: ASYNC_LOCAL_STORAGE
+          - subject: '1.0'
+            database: sqlite
+            typeorm: '^0.3'
+            storageDriver: ASYNC_LOCAL_STORAGE
+          - subject: '0.6'
+            database: mysql
+            typeorm: '0.3.10'
+            storageDriver: ASYNC_LOCAL_STORAGE
+          - subject: '0.6'
+            database: mysql
+            typeorm: '0.3.10'
+            storageDriver: CLS_HOOKED
+          - subject: '1.0'
+            database: postgres
+            typeorm: '0.3.10'
+            storageDriver: ASYNC_LOCAL_STORAGE
+            runtime: bun
+          - subject: '1.0'
+            database: postgres
+            typeorm: '^0.3'
+            storageDriver: ASYNC_LOCAL_STORAGE
+            runtime: bun
+          - subject: '1.0'
+            database: postgres
+            typeorm: '^1'
+            storageDriver: ASYNC_LOCAL_STORAGE
+            runtime: bun
 
+    # An empty image skips the service, so each job starts only the database it tests.
     services:
-      postgres-simple:
-        image: postgres:alpine
+      postgres:
+        image: ${{ matrix.database == 'postgres' && 'postgres:alpine' || '' }}
         ports:
           - 5435:5432
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: test
         options: >-
-          --health-cmd "pg_isready -U postgres -d test"
+          --health-cmd "pg_isready -U postgres"
           --health-interval 2s
           --health-timeout 5s
           --health-retries 15
-      postgres-nest:
-        image: postgres:alpine
+      mysql:
+        image: ${{ matrix.database == 'mysql' && 'mysql:8.4' || '' }}
         ports:
-          - 5436:5432
+          - 3307:3306
         env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: test
+          MYSQL_ROOT_PASSWORD: mysql
         options: >-
-          --health-cmd "pg_isready -U postgres -d test"
+          --health-cmd "mysql -uroot -pmysql -h127.0.0.1 -e 'SELECT 1'"
           --health-interval 2s
           --health-timeout 5s
-          --health-retries 15
+          --health-retries 60
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: ${{ matrix.node }}
-          cache: npm
+          node-version: '24.x'
+          cache: pnpm
 
       - name: Install
-        run: npm ci
+        run: pnpm install --frozen-lockfile
 
       - name: Install TypeORM ${{ matrix.typeorm }}
-        run: npm install --no-save "typeorm@${{ matrix.typeorm }}"
+        run: pnpm add --workspace-root --save-dev "typeorm@${{ matrix.typeorm }}"
 
       - name: Show versions
-        run: node --version && (npm ls typeorm || true)
+        run: node --version && pnpm list typeorm
 
-      - name: Test
-        run: npx jest
+      - name: Unit tests on Bun
+        if: matrix.runtime == 'bun'
+        run: |
+          npm install --global bun
+          bun --version
+          bun --bun vitest run --project unit
+
+      - name: Semantics matrix
+        run: ${{ matrix.runtime == 'bun' && 'bun --bun' || 'pnpm' }} vitest run --project semantics
         env:
+          TEST_SUBJECT: ${{ matrix.subject }}
+          TEST_DATABASE: ${{ matrix.database }}
           TEST_STORAGE_DRIVER: ${{ matrix.storageDriver }}
+
+  coverage:
+    name: Coverage report
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.x'
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Measure coverage
+        run: pnpm coverage
+
+      - name: Show the report
+        run: |
+          {
+            echo '```'
+            cat coverage/report.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  apps:
+    name: ${{ matrix.app }} / ${{ matrix.runtime }}
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [express, fastify]
+        runtime: [node, bun]
+    uses: ./.github/workflows/app.yml
+    with:
+      app: ${{ matrix.app }}
+      runtime: ${{ matrix.runtime }}
+
+  nest:
+    name: nest ${{ matrix.nest }} / ${{ matrix.runtime }} / TypeORM ${{ matrix.typeorm }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - nest: '12'
+            typeorm: '^1'
+            runtime: node
+          - nest: '12'
+            typeorm: '^1'
+            runtime: bun
+          - nest: '12'
+            typeorm: '^0.3'
+            runtime: node
+          - nest: '11'
+            typeorm: '^1'
+            runtime: node
+          - nest: '10'
+            typeorm: '^0.3'
+            runtime: node
+          - nest: '9'
+            typeorm: '0.3.10'
+            runtime: node
+    uses: ./.github/workflows/app.yml
+    with:
+      app: nest
+      runtime: ${{ matrix.runtime }}
+      packages: >-
+        @nestjs/common@${{ matrix.nest }} @nestjs/core@${{ matrix.nest }}
+        @nestjs/testing@${{ matrix.nest }} @nestjs/typeorm@${{ matrix.nest }}
+        @nestjs/platform-express@${{ matrix.nest }} @nestjs/platform-fastify@${{ matrix.nest }}
+        typeorm@${{ matrix.typeorm }}
 
   ci-passed:
     name: CI passed
     if: always()
-    needs: [check, tests]
+    needs: [check, tests, semantics, apps, nest]
     runs-on: ubuntu-latest
     steps:
       - name: Fail if any required job failed or was cancelled
@@ -134,6 +322,8 @@ jobs:
       id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -159,10 +349,10 @@ jobs:
           exit 1
 
       - name: Install
-        run: npm ci
+        run: pnpm install --frozen-lockfile
 
       - name: Build
-        run: npm run build
+        run: pnpm build
 
       - name: Choose dist-tag (pre-releases to next, older release lines to release-X.Y, the rest to latest)
         id: dist-tag

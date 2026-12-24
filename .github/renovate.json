@@ -1,15 +1,21 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": ["config:recommended", "helpers:pinGitHubActionDigests"],
-  "baseBranchPatterns": ["$default", "next"],
+  "baseBranchPatterns": ["$default", "0.6.x"],
   "useBaseBranchConfig": "merge",
-  "schedule": ["* 0-5 1 * *"],
+  "schedule": ["* 0-5 * * 1"],
   "minimumReleaseAge": "7 days",
   "semanticCommits": "enabled",
   "semanticCommitType": "chore",
   "semanticCommitScope": null,
   "rangeStrategy": "bump",
-  "vulnerabilityAlerts": { "enabled": true },
+  "vulnerabilityAlerts": {
+    "enabled": true
+  },
+  "lockFileMaintenance": {
+    "enabled": true,
+    "schedule": ["* 0-5 1 * *"]
+  },
   "packageRules": [
     {
       "description": "Peer ranges are compatibility promises, changed on purpose",
@@ -22,17 +28,14 @@
       "enabled": false
     },
     {
-      "description": "0.6.x keeps the versions it was tested with; vulnerability alerts still open PRs",
-      "matchBaseBranches": ["main"],
-      "matchPackageNames": ["typeorm", "reflect-metadata", "cls-hooked", "@types/cls-hooked", "semver"],
+      "description": "Pinned test subjects: the lowest supported typeorm (CI installs the others) and the 0.6 release the semantics matrix compares against",
+      "matchDepNames": ["typeorm", "typeorm-transactional-0.6"],
       "enabled": false
     },
     {
-      "description": "Major tooling upgrades are deliberate on the 0.6.x line",
-      "matchBaseBranches": ["main"],
-      "matchManagers": ["npm"],
-      "matchUpdateTypes": ["major"],
-      "enabled": false
+      "description": "Types must match the lowest supported Node major",
+      "matchPackageNames": ["@types/node"],
+      "allowedVersions": "<23"
     },
     {
       "matchManagers": ["npm"],
@@ -40,9 +43,14 @@
       "groupName": "dev tooling"
     },
     {
+      "matchUpdateTypes": ["major"],
+      "dependencyDashboardApproval": true
+    },
+    {
       "matchManagers": ["github-actions"],
       "groupName": "GitHub Actions",
-      "semanticCommitType": "cicd"
+      "semanticCommitType": "cicd",
+      "dependencyDashboardApproval": false
     }
   ]
 }

@@ -1,19 +1,67 @@
+export { type CurrentTransaction, currentTransaction } from './current-transaction';
 export {
-  initializeTransactionalContext,
-  addTransactionalDataSource,
-  getDataSourceByName,
-  deleteDataSourceByName,
-  getTransactionalContext,
-} from './common';
+  diagnosticsChannels,
+  type HookErrorEvent,
+  type RetryEvent,
+  type SavepointAction,
+  type SavepointEvent,
+  type TransactionDetails,
+  type TransactionEvent,
+} from './diagnostics';
 export {
-  runOnTransactionCommit,
-  runOnTransactionRollback,
-  runOnTransactionComplete,
+  AmbiguousDataSourceError,
+  type AnyTransactionalError,
+  CrossDatabaseError,
+  DataSourceNameTakenError,
+  HooksFailedError,
+  InvalidOptionError,
+  IsolationLevelMismatchError,
+  isTransactionalError,
+  NoScopeError,
+  ParallelSavepointError,
+  RollbackRequestedError,
+  SingleConnectionError,
+  StreamLeftOpenError,
+  TransactionAlreadyFinishedError,
+  TransactionalError,
+  type TransactionalErrorCode,
+  TransactionalNotEnabledError,
+  TransactionBeginError,
+  TransactionNotAllowedError,
+  TransactionOwnershipError,
+  TransactionRequiredError,
+  UnexpectedRollbackError,
+  UnfinishedSavepointError,
+  UnknownDataSourceError,
+  UnsupportedDataSourceError,
+} from './errors';
+export type { Completion } from './hook-collection';
+export {
+  type AfterCommitOptions,
+  type AfterHookOptions,
+  afterCommit,
+  afterCompletion,
+  afterRollback,
+  beforeCommit,
 } from './hooks';
-export { Transactional } from './decorators/transactional';
-export { StorageDriver } from './enums/storage-driver';
-export { Propagation } from './enums/propagation';
-export { IsolationLevel } from './enums/isolation-level';
-export { runInTransaction } from './transactions/run-in-transaction';
-export { wrapInTransaction, WrapInTransactionOptions } from './transactions/wrap-in-transaction';
-export { TransactionalError } from './errors/transactional';
+export {
+  type DataSourceReference,
+  type EnableTransactionalOptions,
+  type ErrorClass,
+  IsolationLevel,
+  type NoRollbackFor,
+  Propagation,
+  type RetryOptions,
+  type TransactionDefaults,
+  type TransactionOptions,
+} from './options';
+export { runInTransaction } from './run-in-transaction';
+export { disableTransactional, enableTransactional } from './setup';
+export {
+  SkipTransactional,
+  type SkipTransactionalDecorator,
+  Transactional,
+  type TransactionalDecorator,
+  type TransactionalOptions,
+} from './transactional';
+export { wrapInTransaction } from './wrap-in-transaction';

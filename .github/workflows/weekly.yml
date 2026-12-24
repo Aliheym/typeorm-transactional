@@ -1,16 +1,81 @@
 name: weekly
 
-# GitHub only runs schedules from the default branch, so main starts the weekly checks of next.
 on:
   schedule:
     - cron: '0 6 * * 1'
   workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/app.yml
+      - .github/workflows/weekly.yml
+      - integration/bullmq/**
+      - integration/elysia/**
+      - integration/graphql/**
+      - integration/hono/**
+      - integration/koa/**
+      - integration/shared/**
+      - scripts/test-app.sh
 
 permissions:
   contents: read
 
 jobs:
-  next:
-    uses: Aliheym/typeorm-transactional/.github/workflows/weekly.yml@next
+  apps:
+    name: ${{ matrix.app }} / ${{ matrix.runtime }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - app: hono
+            runtime: node
+          - app: koa
+            runtime: node
+          - app: bullmq
+            runtime: node
+          - app: graphql
+            runtime: node
+          - app: elysia
+            runtime: bun
+    uses: ./.github/workflows/app.yml
     with:
-      ref: next
+      app: ${{ matrix.app }}
+      runtime: ${{ matrix.runtime }}
+      newest: true
+
+  deno:
+    name: Deno (best effort)
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    services:
+      postgres:
+        image: postgres:alpine
+        ports:
+          - 5435:5432
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.x'
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Deno
+        run: npm install --global deno && deno --version
+
+      - name: Unit tests and semantics matrix
+        run: deno run --allow-all npm:vitest run --project unit --project semantics
+        env:
+          TEST_SUBJECT: '1.0'
