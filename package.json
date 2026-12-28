@@ -107,7 +107,7 @@
     "@arethetypeswrong/cli": "^0.18.6",
     "@biomejs/biome": "2.6.11",
     "@microsoft/api-extractor": "^7.61.2",
-    "@nestjs/common": "^12.7.0",
+    "@nestjs/common": "^12.7.4",
     "@nestjs/typeorm": "^12.0.3",
     "@types/better-sqlite3": "^9.6.0",
     "@types/node": "^22.20.8",
